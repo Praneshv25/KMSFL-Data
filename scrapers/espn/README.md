@@ -46,3 +46,4 @@ python scrapers/espn/historical_scraper.py
 - JSON files: `data/espn_league_{LEAGUE_ID}_{YEAR}_historical.json`
 - Screenshots: `data/screenshots/` (optional)
 
+

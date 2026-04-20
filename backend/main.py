@@ -10,6 +10,13 @@ import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
 from pydantic import BaseModel
+import os
+import re
+from google import genai
+from dotenv import load_dotenv
+
+# Load environment variables
+load_dotenv()
 
 # Database path
 DB_PATH = Path(__file__).parent.parent / "data" / "espn_fantasy.db"
@@ -133,7 +140,7 @@ def get_teams(year: int = Query(..., description="Season year")):
 
 @app.get("/api/champions")
 def get_champions():
-    """Get all champions by year"""
+    """Get all champions by year with avg points and playoff stats"""
     with get_db() as conn:
         cursor = conn.execute("""
             SELECT season_year, team_name, owner, wins, losses, points_for
@@ -145,14 +152,177 @@ def get_champions():
     
     champions = []
     for row in rows:
+        year = row["season_year"]
+        team = row["team_name"]
+        
+        # Calculate true avg points from all matchups (both home and away)
+        with get_db() as conn:
+            cursor = conn.execute("""
+                SELECT 
+                    SUM(score) as total_points,
+                    COUNT(*) as games_played
+                FROM (
+                    SELECT home_score as score FROM matchups 
+                    WHERE season_year = ? AND home_team = ?
+                    UNION ALL
+                    SELECT away_score as score FROM matchups 
+                    WHERE season_year = ? AND away_team = ?
+                )
+            """, (year, team, year, team))
+            stats = cursor.fetchone()
+            
+            if stats["games_played"] and stats["games_played"] > 0:
+                avg_points = round(stats["total_points"] / stats["games_played"], 2)
+            else:
+                avg_points = 0
+            
+            # Calculate avg playoff points (Championship bracket only)
+            cursor = conn.execute("""
+                SELECT 
+                    SUM(score) as total_points,
+                    COUNT(*) as games_played
+                FROM (
+                    SELECT home_score as score FROM matchups 
+                    WHERE season_year = ? AND home_team = ? AND bracket_type = 'Championship'
+                    UNION ALL
+                    SELECT away_score as score FROM matchups 
+                    WHERE season_year = ? AND away_team = ? AND bracket_type = 'Championship'
+                )
+            """, (year, team, year, team))
+            playoff_stats = cursor.fetchone()
+            
+            if playoff_stats["games_played"] and playoff_stats["games_played"] > 0:
+                avg_playoff_points = round(playoff_stats["total_points"] / playoff_stats["games_played"], 2)
+            else:
+                avg_playoff_points = None
+        
         champions.append({
-            "year": row["season_year"],
-            "team": row["team_name"],
+            "year": year,
+            "team": team,
             "owner": row["owner"],
             "record": f"{row['wins']}-{row['losses']}",
-            "points_for": row["points_for"]
+            "points_for": row["points_for"],
+            "avg_points": avg_points,
+            "avg_playoff_points": avg_playoff_points
         })
     return {"champions": champions}
+
+
+@app.get("/api/playoff-bracket/{year}")
+def get_playoff_bracket(year: int):
+    """Get playoff bracket matchups for a specific year, handling two-week playoffs"""
+    with get_db() as conn:
+        cursor = conn.execute("""
+            SELECT 
+                week, bracket_type, round, 
+                home_team, home_score, home_total_score,
+                away_team, away_score, away_total_score,
+                is_two_week_playoff
+            FROM matchups 
+            WHERE season_year = ? AND bracket_type IS NOT NULL
+            ORDER BY bracket_type, round, week, home_team
+        """, (year,))
+        matchups = rows_to_dicts(cursor.fetchall())
+    
+    # Check if this is a two-week playoff year
+    is_two_week = any(m.get("is_two_week_playoff") for m in matchups)
+    
+    # Organize matchups by bracket type and round
+    brackets = {}
+    
+    if is_two_week:
+        # Group matchups by bracket_type, round, and team pairing
+        grouped = {}
+        for m in matchups:
+            bracket_type = m["bracket_type"]
+            round_name = m["round"] or "Unknown"
+            # Create a consistent key for the matchup (sorted team names)
+            teams = tuple(sorted([m["home_team"], m["away_team"]]))
+            key = (bracket_type, round_name, teams)
+            
+            if key not in grouped:
+                grouped[key] = []
+            grouped[key].append(m)
+        
+        # Combine weeks into single matchups
+        for (bracket_type, round_name, teams), weeks in grouped.items():
+            if bracket_type not in brackets:
+                brackets[bracket_type] = {}
+            if round_name not in brackets[bracket_type]:
+                brackets[bracket_type][round_name] = []
+            
+            # Sort weeks by week number
+            weeks.sort(key=lambda x: x["week"])
+            
+            # Use first week to establish home/away (they might flip between weeks)
+            first_week = weeks[0]
+            home_team = first_week["home_team"]
+            away_team = first_week["away_team"]
+            
+            # Calculate totals and collect week scores
+            week_scores = []
+            home_total = 0
+            away_total = 0
+            
+            for w in weeks:
+                # Handle potential team position swaps between weeks
+                if w["home_team"] == home_team:
+                    home_total += w["home_score"]
+                    away_total += w["away_score"]
+                    week_scores.append({
+                        "week": w["week"],
+                        "home_score": w["home_score"],
+                        "away_score": w["away_score"]
+                    })
+                else:
+                    # Teams swapped positions
+                    home_total += w["away_score"]
+                    away_total += w["home_score"]
+                    week_scores.append({
+                        "week": w["week"],
+                        "home_score": w["away_score"],
+                        "away_score": w["home_score"]
+                    })
+            
+            # Determine winner by total score
+            winner = home_team if home_total > away_total else away_team
+            
+            brackets[bracket_type][round_name].append({
+                "is_two_week": True,
+                "weeks": [w["week"] for w in weeks],
+                "home_team": home_team,
+                "away_team": away_team,
+                "week_scores": week_scores,
+                "home_total": round(home_total, 2),
+                "away_total": round(away_total, 2),
+                "winner": winner
+            })
+    else:
+        # Standard single-week playoffs
+        for m in matchups:
+            bracket_type = m["bracket_type"]
+            round_name = m["round"] or "Unknown"
+            
+            if bracket_type not in brackets:
+                brackets[bracket_type] = {}
+            if round_name not in brackets[bracket_type]:
+                brackets[bracket_type][round_name] = []
+            
+            # Determine winner
+            winner = m["home_team"] if m["home_score"] > m["away_score"] else m["away_team"]
+            
+            brackets[bracket_type][round_name].append({
+                "is_two_week": False,
+                "week": m["week"],
+                "home_team": m["home_team"],
+                "home_score": m["home_score"],
+                "away_team": m["away_team"],
+                "away_score": m["away_score"],
+                "winner": winner
+            })
+    
+    return {"year": year, "is_two_week_playoff": is_two_week, "brackets": brackets}
+
 
 @app.get("/api/matchups")
 def get_matchups(
@@ -643,6 +813,61 @@ def get_records():
             holders = sorted(list(set(row["owner"] for row in rows)))
             records.append({
                 "category": "Most Consecutive Playoff Berths",
+                "value": f"{rows[0]['streak_length']} seasons",
+                "holder": ", ".join(holders),
+                "year": "All-Time"
+            })
+
+        # Longest playoff drought
+        cursor = conn.execute("""
+            WITH playoff_appearances AS (
+                SELECT
+                    season_year,
+                    owner,
+                    CASE
+                        WHEN (season_year = 2019 AND rank <= 4) OR (season_year > 2019 AND rank <= 6) THEN 1
+                        ELSE 0
+                    END AS made_playoffs
+                FROM teams
+                ORDER BY owner, season_year
+            ),
+            streak_groups AS (
+                SELECT
+                    owner,
+                    season_year,
+                    made_playoffs,
+                    CASE
+                        WHEN made_playoffs != LAG(made_playoffs, 1, -1) OVER (PARTITION BY owner ORDER BY season_year) THEN 1
+                        ELSE 0
+                    END AS new_streak
+                FROM playoff_appearances
+            ),
+            streak_ids AS (
+                SELECT
+                    owner,
+                    season_year,
+                    made_playoffs,
+                    SUM(new_streak) OVER (PARTITION BY owner ORDER BY season_year) AS streak_id
+                FROM streak_groups
+            ),
+            drought_streaks AS (
+                SELECT
+                    owner,
+                    streak_id,
+                    COUNT(*) AS streak_length
+                FROM streak_ids
+                WHERE made_playoffs = 0
+                GROUP BY owner, streak_id
+            )
+            SELECT owner, streak_length
+            FROM drought_streaks
+            WHERE streak_length = (SELECT MAX(streak_length) FROM drought_streaks)
+        """)
+        rows = cursor.fetchall()
+        if rows:
+            holders = sorted(list(set(row["owner"] for row in rows)))
+            records.append({
+                "category": "Longest Playoff Drought",
                 "value": f"{rows[0]['streak_length']} seasons",
                 "holder": ", ".join(holders),
                 "year": "All-Time"
@@ -1329,6 +1554,190 @@ def get_dst_stats(team_identifier: str, year: Optional[int] = Query(None)):
             "seasons_played": len(seasons_data),
             "is_dst": True
         }
+
+# ============================================
+# Ask Madden - Gemini AI Integration
+# ============================================
+
+# Database schema for Gemini context
+DATABASE_SCHEMA = """
+The database contains fantasy football data for "The KMSFL" league from 2019-2025.
+
+Tables:
+1. teams - Season standings
+   Columns: team_name (TEXT), owner (TEXT), rank (INT), wins (INT), losses (INT), ties (INT), points_for (REAL), points_against (REAL), season_year (INT)
+
+2. matchups - Weekly game results
+   Columns: matchup_id (INT), season_year (INT), week (INT), home_team (TEXT), home_score (REAL), away_team (TEXT), away_score (REAL), bracket_type (TEXT NULL - 'Championship' or 'Consolation' for playoffs), round (TEXT NULL)
+
+3. draft_picks - Annual draft data
+   Columns: pick_id (INT), season_year (INT), round (INT), pick (INT), overall_pick (INT), team (TEXT), player_name (TEXT), position (TEXT), nfl_team (TEXT)
+
+Owner names in the database:
+- Varun, Pranesh, Adi, Atul, Vinay, Saket, Kush, Rohit, Ved, Mihir, George, Jacob, Sohan, RoVed (joint team)
+
+Season years available: 2019, 2020, 2021, 2022, 2023, 2024, 2025 (current)
+
+Playoff structure:
+- 2019: 4 teams, 2020+: 6 teams
+- bracket_type = 'Championship' for top playoff bracket, 'Consolation' for consolation
+"""
+
+class StudioRequest(BaseModel):
+    query: str
+
+class StudioResponse(BaseModel):
+    answer: str
+    data: Optional[List[dict]] = None
+    query_type: Optional[str] = None  # 'leaderboard', 'comparison', 'stat', etc.
+    sql_query: Optional[str] = None  # For debugging
+
+
+def get_gemini_client():
+    """Initialize and return the Gemini client"""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=500, detail="Gemini API key not configured")
+    return genai.Client(api_key=api_key)
+
+
+def validate_sql(sql: str) -> bool:
+    """Validate that the SQL is safe (SELECT only, no dangerous operations)"""
+    sql_upper = sql.upper().strip()
+    
+    # Must start with SELECT (allowing leading whitespace)
+    if not sql_upper.lstrip().startswith('SELECT'):
+        return False
+    
+    # Block dangerous keywords using word boundaries
+    dangerous_keywords = ['INSERT', 'UPDATE', 'DELETE', 'DROP', 'CREATE', 'ALTER', 'TRUNCATE']
+    for keyword in dangerous_keywords:
+        # Use word boundary pattern to avoid false positives
+        pattern = r'\b' + keyword + r'\b'
+        if re.search(pattern, sql_upper):
+            return False
+    
+    return True
+
+
+def extract_sql_from_response(response_text: str) -> Optional[str]:
+    """Extract SQL query from Gemini's response"""
+    # Try to find SQL in code blocks
+    sql_match = re.search(r'```sql\n(.+?)\n```', response_text, re.DOTALL | re.IGNORECASE)
+    if sql_match:
+        return sql_match.group(1).strip()
+    
+    # Try plain code blocks
+    code_match = re.search(r'```\n(.+?)\n```', response_text, re.DOTALL)
+    if code_match:
+        return code_match.group(1).strip()
+    
+    # Look for SELECT statement directly
+    select_match = re.search(r'(SELECT.+?)(?:;|$)', response_text, re.DOTALL | re.IGNORECASE)
+    if select_match:
+        return select_match.group(1).strip()
+    
+    return None
+
+
+@app.post("/api/studio/generate", response_model=StudioResponse)
+async def generate_tidbit(request: StudioRequest):
+    """Generate insights using Gemini AI - Ask Madden feature"""
+    
+    if not request.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+    
+    try:
+        client = get_gemini_client()
+        
+        # Construct the prompt
+        prompt = f"""You are a fantasy football data analyst for "The KMSFL" league.
+
+{DATABASE_SCHEMA}
+
+User Question: {request.query}
+
+Your task:
+1. Analyze the question and generate a SQL query to answer it
+2. The query should produce a leaderboard or comparison table when appropriate
+3. Return the SQL inside a ```sql code block
+4. After the SQL, provide a brief explanation of what the query does
+
+For leaderboard-style questions (like "who has the most wins" or "average points by season"), format the results grouped by owner or season_year.
+
+If the question asks for seasonal breakdowns, make sure to include season_year in the SELECT and GROUP BY clauses.
+
+Only use SELECT statements. Do not use INSERT, UPDATE, DELETE, or any DDL.
+"""
+        
+        # Call Gemini 3 Flash
+        response = client.models.generate_content(
+            model="gemini-3-flash-preview",
+            contents=prompt
+        )
+        response_text = response.text
+        
+        # Extract SQL from response
+        sql_query = extract_sql_from_response(response_text)
+        
+        if not sql_query:
+            return StudioResponse(
+                answer=response_text,
+                data=None,
+                query_type="text_only"
+            )
+        
+        # Validate SQL
+        if not validate_sql(sql_query):
+            return StudioResponse(
+                answer="I generated a query but it was blocked for safety reasons. Please try rephrasing your question.",
+                data=None,
+                query_type="error",
+                sql_query=sql_query  # Include for debugging
+            )
+        
+        # Execute the SQL
+        try:
+            with get_db() as conn:
+                cursor = conn.execute(sql_query)
+                rows = cursor.fetchall()
+                data = rows_to_dicts(rows)
+        except sqlite3.Error as e:
+            return StudioResponse(
+                answer=f"I tried to answer your question but encountered a database error. The AI's interpretation may have been incorrect. Error: {str(e)}",
+                data=None,
+                query_type="error",
+                sql_query=sql_query
+            )
+        
+        # Determine query type based on columns
+        query_type = "leaderboard"
+        if data and "season_year" in data[0]:
+            query_type = "seasonal_breakdown"
+        
+        # Generate a natural language summary
+        summary_prompt = f"""Given this data from a fantasy football database query:
+{data[:20]}
+
+Original question: {request.query}
+
+Provide a brief, engaging 1-2 sentence summary of the findings. Be specific about names and numbers. Use a commentator style - like John Madden would!"""
+        
+        summary_response = client.models.generate_content(
+            model="gemini-3-flash-preview",
+            contents=summary_prompt
+        )
+        answer = summary_response.text
+        
+        return StudioResponse(
+            answer=answer,
+            data=data,
+            query_type=query_type,
+            sql_query=sql_query
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to generate response: {str(e)}")
 
 
 # Run with: uvicorn main:app --reload --port 8000

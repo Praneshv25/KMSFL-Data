@@ -2,17 +2,24 @@
     import GlassCard from "$lib/components/GlassCard.svelte";
     import { ripple } from "$lib/actions";
 
+    const API_BASE = "http://localhost:8000/api";
+
     let query = $state("");
     let isLoading = $state(false);
-    let result = $state<{ answer: string; data?: unknown } | null>(null);
+    let result = $state<{
+        answer: string;
+        data?: Record<string, unknown>[] | null;
+        query_type?: string;
+        sql_query?: string;
+    } | null>(null);
     let error = $state<string | null>(null);
 
     // Example queries for inspiration
     const exampleQueries = [
-        "Who has the best playoff record?",
-        "What team scores the most on Monday Night Football?",
-        "Who chokes the most in must-win games?",
-        "Which draft position produces the most champions?",
+        "Show average PPG by manager for each season",
+        "Who has the most all-time wins?",
+        "What's each manager's playoff record?",
+        "Which draft position produces the most championships?",
     ];
 
     async function submitQuery() {
@@ -23,23 +30,25 @@
         result = null;
 
         try {
-            // TODO: Replace with actual Gemini API call via backend
-            // const response = await fetch('/api/studio/query', {
-            //   method: 'POST',
-            //   headers: { 'Content-Type': 'application/json' },
-            //   body: JSON.stringify({ query })
-            // });
-            // const data = await response.json();
+            const response = await fetch(`${API_BASE}/studio/generate`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query }),
+            });
 
-            // Simulated response for now
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(
+                    errorData.detail || "Failed to generate response",
+                );
+            }
 
-            result = {
-                answer: `Based on 7 seasons of data, here's what I found for: "${query}"\n\nThis is a placeholder response. Once connected to the Gemini API, you'll get AI-powered insights from your league's historical data.`,
-                data: null,
-            };
+            result = await response.json();
         } catch (e) {
-            error = "Failed to process query. Please try again.";
+            error =
+                e instanceof Error
+                    ? e.message
+                    : "Failed to process query. Please try again.";
         } finally {
             isLoading = false;
         }
@@ -48,10 +57,27 @@
     function setExampleQuery(q: string) {
         query = q;
     }
+
+    // Get column headers from data
+    function getColumns(data: Record<string, unknown>[]): string[] {
+        if (!data || data.length === 0) return [];
+        return Object.keys(data[0]);
+    }
+
+    // Format cell value for display
+    function formatValue(value: unknown): string {
+        if (value === null || value === undefined) return "-";
+        if (typeof value === "number") {
+            return Number.isInteger(value)
+                ? value.toString()
+                : value.toFixed(2);
+        }
+        return String(value);
+    }
 </script>
 
 <svelte:head>
-    <title>Creator Studio | The Elemental League</title>
+    <title>Ask Madden | The Elemental League</title>
 </svelte:head>
 
 <div class="container mx-auto px-6 pt-6 max-w-4xl">
@@ -61,7 +87,7 @@
             style="font-family: 'Luckiest Guy', cursive;"
         >
             <span class="text-4xl mr-2">✨</span>
-            <span class="text-gradient-mythic">Creator Studio</span>
+            <span class="text-gradient-mythic">Ask Madden</span>
         </h1>
     </header>
 
@@ -94,7 +120,7 @@
                     class="px-6 py-3 bg-orange-600/40 hover:bg-orange-600/60 disabled:opacity-50
             disabled:cursor-not-allowed rounded-xl font-medium transition-all"
                 >
-                    {isLoading ? "🔮 Consulting..." : "🔮 Ask Oracle"}
+                    {isLoading ? "🎧 Consulting..." : "🎧 Ask Madden"}
                 </button>
             </div>
         </form>
@@ -119,9 +145,9 @@
     {#if isLoading}
         <GlassCard variant="neutral">
             <div class="text-center py-12">
-                <div class="text-4xl mb-4 animate-bounce">🔮</div>
+                <div class="text-4xl mb-4 animate-bounce">🎧</div>
                 <p class="text-white/60">
-                    The oracle is consulting the ancient scrolls...
+                    Madden is reviewing the game film...
                 </p>
             </div>
         </GlassCard>
@@ -133,12 +159,13 @@
             </div>
         </GlassCard>
     {:else if result}
-        <GlassCard variant="mythic">
+        <!-- Madden's Commentary -->
+        <GlassCard variant="mythic" class="mb-6">
             <div class="flex items-start gap-4">
-                <div class="text-4xl">🔮</div>
+                <div class="text-4xl">🎧</div>
                 <div class="flex-1">
                     <h3 class="text-lg font-bold text-orange-300 mb-3">
-                        Oracle's Response
+                        Madden's Take
                     </h3>
                     <p class="text-white/80 whitespace-pre-line">
                         {result.answer}
@@ -146,6 +173,56 @@
                 </div>
             </div>
         </GlassCard>
+
+        <!-- Data Table -->
+        {#if result.data && result.data.length > 0}
+            <GlassCard variant="neutral">
+                <h3
+                    class="text-lg font-bold text-white/80 mb-4 flex items-center gap-2"
+                >
+                    📊 The Numbers
+                    <span class="text-xs font-normal text-white/40">
+                        ({result.data.length} rows)
+                    </span>
+                </h3>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead>
+                            <tr
+                                class="text-white/60 text-sm border-b border-white/10"
+                            >
+                                {#each getColumns(result.data) as column}
+                                    <th class="text-left py-3 px-4 capitalize">
+                                        {column.replace(/_/g, " ")}
+                                    </th>
+                                {/each}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {#each result.data as row, i}
+                                <tr
+                                    class="border-b border-white/5 hover:bg-white/5 transition-colors {i ===
+                                    0
+                                        ? 'bg-yellow-500/10'
+                                        : ''}"
+                                >
+                                    {#each getColumns(result.data) as column}
+                                        <td
+                                            class="py-3 px-4 font-mono text-sm {i ===
+                                                0 && column === 'owner'
+                                                ? 'font-bold text-yellow-400'
+                                                : ''}"
+                                        >
+                                            {formatValue(row[column])}
+                                        </td>
+                                    {/each}
+                                </tr>
+                            {/each}
+                        </tbody>
+                    </table>
+                </div>
+            </GlassCard>
+        {/if}
     {:else}
         <GlassCard variant="neutral">
             <div class="text-center py-12 text-white/40">
@@ -161,7 +238,7 @@
     <!-- API Notice -->
     <div class="mt-8 text-center">
         <p class="text-white/30 text-xs">
-            Powered by Gemini AI. API key required for full functionality.
+            Results may be slightly inaccurate.
         </p>
     </div>
 </div>

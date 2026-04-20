@@ -149,8 +149,8 @@
                     </h2>
                 </div>
                 <p class="text-white/60">
-                    Ask the oracle anything. AI-powered insights from seven
-                    years of data.
+                    Ask Madden anything. AI-powered insights from seven years of
+                    data.
                 </p>
             </GlassCard>
         </a>

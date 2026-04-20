@@ -71,6 +71,9 @@ def main():
         clean_table_column(cursor, 'matchups', 'home_team')
         clean_table_column(cursor, 'matchups', 'away_team')
 
+        # Clean matchup_rosters table
+        clean_table_column(cursor, 'matchup_rosters', 'team_name')
+
         # Commit changes
         conn.commit()
         print("\nChanges committed to the database.")

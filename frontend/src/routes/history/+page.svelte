@@ -683,7 +683,7 @@
                                                                         >
                                                                             proj:
                                                                             {player.projected?.toFixed(
-                                                                                1,
+                                                                                2,
                                                                             )}
                                                                         </span>
                                                                     {/if}
@@ -697,9 +697,9 @@
                                                                               : 'text-white/60'}"
                                                                     >
                                                                         {player.points?.toFixed(
-                                                                            1,
+                                                                            2,
                                                                         ) ||
-                                                                            "0.0"}
+                                                                            "0.00"}
                                                                     </span>
                                                                 </div>
                                                             </button>
@@ -734,9 +734,9 @@
                                                                         class="font-mono text-sm text-white/40"
                                                                     >
                                                                         {player.points?.toFixed(
-                                                                            1,
+                                                                            2,
                                                                         ) ||
-                                                                            "0.0"}
+                                                                            "0.00"}
                                                                     </span>
                                                                 </button>
                                                             {/each}
@@ -781,7 +781,7 @@
                                                                         >
                                                                             proj:
                                                                             {player.projected?.toFixed(
-                                                                                1,
+                                                                                2,
                                                                             )}
                                                                         </span>
                                                                     {/if}
@@ -795,9 +795,9 @@
                                                                               : 'text-white/60'}"
                                                                     >
                                                                         {player.points?.toFixed(
-                                                                            1,
+                                                                            2,
                                                                         ) ||
-                                                                            "0.0"}
+                                                                            "0.00"}
                                                                     </span>
                                                                 </div>
                                                             </button>
@@ -832,9 +832,9 @@
                                                                         class="font-mono text-sm text-white/40"
                                                                     >
                                                                         {player.points?.toFixed(
-                                                                            1,
+                                                                            2,
                                                                         ) ||
-                                                                            "0.0"}
+                                                                            "0.00"}
                                                                     </span>
                                                                 </button>
                                                             {/each}
