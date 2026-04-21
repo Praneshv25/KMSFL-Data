@@ -81,14 +81,19 @@
             >
                 <GlassCard variant="gold" hover={true}>
                     <div class="relative">
-                        <!-- Year Badge -->
+                        <!-- Year Badge - glassy orb behind team name -->
                         <div
-                            class="absolute -top-3 -left-3 bg-yellow-500 text-black rounded-full w-14 h-14 flex items-center justify-center font-bold shadow-lg"
+                            class="year-orb absolute -top-5 -left-4 w-24 h-24 rounded-full flex items-center justify-center z-0 pointer-events-none"
                         >
-                            {champ.year}
+                            <span
+                                class="text-3xl tracking-wide text-amber-100/85"
+                                style="font-family: 'Luckiest Guy', cursive; text-shadow: 0 2px 10px rgba(0,0,0,0.55), 0 0 18px rgba(251,146,60,0.4);"
+                            >
+                                {champ.year}
+                            </span>
                         </div>
 
-                        <div class="pt-6">
+                        <div class="pt-10 relative z-10">
                             <!-- Team Name with Ember Effect -->
                             <h2
                                 class="text-2xl font-bold text-white mb-2"
@@ -294,6 +299,54 @@
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         background-clip: text;
+    }
+
+    .year-orb {
+        background:
+            radial-gradient(
+                circle at 30% 25%,
+                rgba(255, 255, 255, 0.35) 0%,
+                rgba(253, 224, 71, 0.25) 25%,
+                rgba(251, 146, 60, 0.28) 60%,
+                rgba(194, 65, 12, 0.2) 85%,
+                rgba(120, 53, 15, 0.12) 100%
+            );
+        backdrop-filter: blur(10px) saturate(170%);
+        -webkit-backdrop-filter: blur(10px) saturate(170%);
+        border: 1px solid rgba(251, 146, 60, 0.4);
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.45),
+            inset 0 -10px 20px rgba(194, 65, 12, 0.3),
+            0 8px 28px rgba(251, 146, 60, 0.3),
+            0 0 0 1px rgba(255, 255, 255, 0.05);
+        transition:
+            transform 0.3s ease,
+            box-shadow 0.3s ease;
+    }
+
+    .year-orb::after {
+        content: "";
+        position: absolute;
+        top: 8%;
+        left: 18%;
+        width: 38%;
+        height: 22%;
+        border-radius: 50%;
+        background: radial-gradient(
+            ellipse,
+            rgba(255, 255, 255, 0.55) 0%,
+            rgba(255, 255, 255, 0) 70%
+        );
+        pointer-events: none;
+    }
+
+    :global(button:hover) .year-orb {
+        transform: translateY(-2px) scale(1.04);
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.55),
+            inset 0 -10px 20px rgba(194, 65, 12, 0.35),
+            0 10px 36px rgba(251, 146, 60, 0.5),
+            0 0 0 1px rgba(255, 255, 255, 0.08);
     }
 
     .text-fire {

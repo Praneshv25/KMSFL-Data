@@ -137,6 +137,23 @@
             </GlassCard>
         </a>
 
+        <a href="/tidbits" class="block group">
+            <GlassCard variant="mythic" class="h-full">
+                <div class="flex items-center gap-4 mb-4">
+                    <span class="text-4xl">💡</span>
+                    <h2
+                        class="text-2xl"
+                        style="font-family: 'Luckiest Guy', cursive;"
+                    >
+                        Tidbits
+                    </h2>
+                </div>
+                <p class="text-white/60">
+                   Luckiest managers, unluckiest managers, and more.
+                </p>
+            </GlassCard>
+        </a>
+
         <a href="/studio" class="block group">
             <GlassCard variant="mythic" class="h-full">
                 <div class="flex items-center gap-4 mb-4">
@@ -145,7 +162,7 @@
                         class="text-2xl"
                         style="font-family: 'Luckiest Guy', cursive;"
                     >
-                        Creator Studio
+                        Ask Madden
                     </h2>
                 </div>
                 <p class="text-white/60">
@@ -155,7 +172,7 @@
             </GlassCard>
         </a>
 
-        <a href="/commissioner" class="block group">
+        <!-- <a href="/commissioner" class="block group">
             <GlassCard variant="gold" class="h-full">
                 <div class="flex items-center gap-4 mb-4">
                     <span class="text-4xl">👑</span>
@@ -171,7 +188,7 @@
                     addresses.
                 </p>
             </GlassCard>
-        </a>
+        </a> -->
     </section>
 </div>
 

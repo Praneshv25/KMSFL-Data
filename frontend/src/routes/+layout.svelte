@@ -6,6 +6,8 @@
   import { page } from '$app/stores';
   
   let { children } = $props();
+
+  const isLoginRoute = $derived($page.url.pathname === '/login');
 </script>
 
 <svelte:head>
@@ -29,4 +31,6 @@
 </main>
 
 <!-- Floating Navigation -->
-<Navbar />
+{#if !isLoginRoute}
+  <Navbar />
+{/if}
