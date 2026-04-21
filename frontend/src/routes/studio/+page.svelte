@@ -74,13 +74,23 @@
         }
         return String(value);
     }
+
+    // Auto-grow the textarea so long questions wrap instead of truncating.
+    // Respects the 72px min-height set in the class so the placeholder has
+    // room to breathe on mobile.
+    function autoGrow(event: Event) {
+        const el = event.currentTarget as HTMLTextAreaElement;
+        el.style.height = "auto";
+        const h = Math.max(72, Math.min(el.scrollHeight, 240));
+        el.style.height = `${h}px`;
+    }
 </script>
 
 <svelte:head>
     <title>Ask Madden | The Elemental League</title>
 </svelte:head>
 
-<div class="container mx-auto px-6 pt-6 max-w-4xl">
+<div class="container mx-auto px-3 md:px-6 pt-6 max-w-4xl">
     <header class="text-center mb-8">
         <h1
             class="text-5xl md:text-6xl"
@@ -102,23 +112,30 @@
             <label for="query" class="block text-white/70 mb-2 text-sm"
                 >Ask a question about your league:</label
             >
-            <div class="flex gap-4">
-                <input
+            <div class="flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-start">
+                <textarea
                     id="query"
-                    type="text"
                     bind:value={query}
+                    oninput={autoGrow}
+                    onkeydown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            submitQuery();
+                        }
+                    }}
+                    rows="2"
                     placeholder="e.g., Who has the worst luck in fantasy football?"
-                    class="flex-1 px-4 py-3 bg-white/5 border border-white/10 rounded-xl
+                    class="flex-1 w-full min-h-[72px] px-4 py-3 bg-white/5 border border-white/10 rounded-xl
             text-white placeholder:text-white/30
             focus:outline-none focus:border-orange-500/50 focus:ring-2 focus:ring-orange-500/20
-            transition-all"
-                />
+            transition-all resize-none overflow-hidden leading-relaxed"
+                ></textarea>
                 <button
                     type="submit"
                     disabled={isLoading || !query.trim()}
                     use:ripple
-                    class="px-6 py-3 bg-orange-600/40 hover:bg-orange-600/60 disabled:opacity-50
-            disabled:cursor-not-allowed rounded-xl font-medium transition-all"
+                    class="w-full sm:w-auto shrink-0 px-5 py-3 bg-orange-600/40 hover:bg-orange-600/60 disabled:opacity-50
+            disabled:cursor-not-allowed rounded-xl font-medium transition-all whitespace-nowrap"
                 >
                     {isLoading ? "🎧 Consulting..." : "🎧 Ask Madden"}
                 </button>

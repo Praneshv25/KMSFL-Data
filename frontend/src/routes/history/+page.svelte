@@ -301,7 +301,7 @@
     >
         <select
             bind:value={selectedYear}
-            class="md:hidden bg-white/10 backdrop-blur-lg rounded-lg px-4 py-3 text-white border border-white/20 font-medium text-center appearance-none cursor-pointer min-w-[120px]"
+            class="md:hidden year-select bg-white/10 backdrop-blur-lg rounded-lg py-3 text-white border border-white/20 font-medium appearance-none cursor-pointer min-w-[120px]"
         >
             {#each years as year}
                 <option value={year} class="bg-gray-900 text-white"
@@ -328,14 +328,14 @@
     </div>
 
     <!-- Tab Navigation -->
-    <div class="flex justify-center mb-8">
-        <div class="inline-flex bg-white/5 backdrop-blur-lg rounded-lg p-1">
+    <div class="flex justify-center mb-8 px-2">
+        <div class="inline-flex bg-white/5 backdrop-blur-lg rounded-lg p-1 max-w-full">
             {#each [["standings", "📊", "Standings"], ["matchups", "⚔️", "Matchups"], ["draft", "📋", "Draft"]] as [tab, icon, label]}
                 <button
                     onclick={() =>
                         (activeTab = tab as "standings" | "matchups" | "draft")}
                     use:ripple
-                    class="px-6 py-3 rounded-lg flex items-center gap-2 transition-all
+                    class="px-3 py-2 md:px-6 md:py-3 rounded-lg flex items-center gap-1.5 md:gap-2 text-sm md:text-base transition-all
             {activeTab === tab
                         ? 'bg-white/10 text-white'
                         : 'text-white/60 hover:text-white'}"
@@ -352,13 +352,13 @@
         {#if activeTab === "standings"}
             <!-- Standings Table -->
             <GlassCard variant="water">
-                <div class="overflow-x-auto">
-                    <table class="w-full">
+                <div class="standings-scroll overflow-x-auto">
+                    <table class="w-full min-w-[600px]">
                         <thead>
                             <tr
                                 class="text-white/60 text-sm border-b border-white/10"
                             >
-                                <th class="text-left py-4 px-4">
+                                <th class="text-left py-3 px-2 md:py-4 md:px-4">
                                     <button
                                         onclick={() => sortBy("rank")}
                                         class="hover:text-white"
@@ -370,9 +370,9 @@
                                             : ""}
                                     </button>
                                 </th>
-                                <th class="text-left py-4 px-4">Team</th>
-                                <th class="text-left py-4 px-4">Owner</th>
-                                <th class="text-center py-4 px-4">
+                                <th class="text-left py-3 px-2 md:py-4 md:px-4">Team</th>
+                                <th class="text-left py-3 px-2 md:py-4 md:px-4">Owner</th>
+                                <th class="text-center py-3 px-2 md:py-4 md:px-4">
                                     <button
                                         onclick={() => sortBy("wins")}
                                         class="hover:text-white"
@@ -384,7 +384,7 @@
                                             : ""}
                                     </button>
                                 </th>
-                                <th class="text-right py-4 px-4">
+                                <th class="text-right py-3 px-2 md:py-4 md:px-4">
                                     <button
                                         onclick={() => sortBy("points_for")}
                                         class="hover:text-white"
@@ -396,8 +396,8 @@
                                             : ""}
                                     </button>
                                 </th>
-                                <th class="text-right py-4 px-4">PF/G</th>
-                                <th class="text-right py-4 px-4">
+                                <th class="text-right py-3 px-2 md:py-4 md:px-4">PF/G</th>
+                                <th class="text-right py-3 px-2 md:py-4 md:px-4">
                                     <button
                                         onclick={() => sortBy("points_against")}
                                         class="hover:text-white"
@@ -409,7 +409,7 @@
                                             : ""}
                                     </button>
                                 </th>
-                                <th class="text-right py-4 px-4">PA/G</th>
+                                <th class="text-right py-3 px-2 md:py-4 md:px-4">PA/G</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -418,7 +418,7 @@
                                     animate:flip={{ duration: 300 }}
                                     class="border-b border-white/5 hover:bg-white/5 transition-colors"
                                 >
-                                    <td class="py-4 px-4">
+                                    <td class="py-3 px-2 md:py-4 md:px-4">
                                         <span
                                             class="
                       inline-flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold
@@ -432,13 +432,13 @@
                                             {team.rank}
                                         </span>
                                     </td>
-                                    <td class="py-4 px-4 font-medium text-white"
+                                    <td class="py-3 px-2 md:py-4 md:px-4 font-medium text-white"
                                         >{team.team_name}</td
                                     >
-                                    <td class="py-4 px-4 text-white/60"
+                                    <td class="py-3 px-2 md:py-4 md:px-4 text-white/60"
                                         >{team.owner}</td
                                     >
-                                    <td class="py-4 px-4 text-center font-mono">
+                                    <td class="py-3 px-2 md:py-4 md:px-4 text-center font-mono">
                                         <span class="text-green-400"
                                             >{team.wins}</span
                                         >
@@ -448,24 +448,24 @@
                                         >
                                     </td>
                                     <td
-                                        class="py-4 px-4 text-right font-mono text-amber-300"
+                                        class="py-3 px-2 md:py-4 md:px-4 text-right font-mono text-amber-300"
                                         >{(team.points_for || 0).toFixed(1)}</td
                                     >
                                     <td
-                                        class="py-4 px-4 text-right font-mono text-amber-200/70"
+                                        class="py-3 px-2 md:py-4 md:px-4 text-right font-mono text-amber-200/70"
                                         >{(
                                             (team.points_for || 0) /
                                             Math.max(team.wins + team.losses, 1)
                                         ).toFixed(1)}</td
                                     >
                                     <td
-                                        class="py-4 px-4 text-right font-mono text-white/50"
+                                        class="py-3 px-2 md:py-4 md:px-4 text-right font-mono text-white/50"
                                         >{(team.points_against || 0).toFixed(
                                             1,
                                         )}</td
                                     >
                                     <td
-                                        class="py-4 px-4 text-right font-mono text-white/40"
+                                        class="py-3 px-2 md:py-4 md:px-4 text-right font-mono text-white/40"
                                         >{(
                                             (team.points_against || 0) /
                                             Math.max(team.wins + team.losses, 1)
@@ -483,7 +483,7 @@
                 <!-- Mobile dropdown -->
                 <select
                     bind:value={selectedWeek}
-                    class="md:hidden bg-white/10 backdrop-blur-lg rounded-lg px-4 py-3 text-white border border-white/20 font-medium appearance-none cursor-pointer min-w-[120px]"
+                    class="md:hidden year-select bg-white/10 backdrop-blur-lg rounded-lg py-3 text-white border border-white/20 font-medium appearance-none cursor-pointer min-w-[120px]"
                 >
                     {#each weeks as week}
                         <option value={week} class="bg-gray-900 text-white"
@@ -1066,7 +1066,7 @@
                     {#if playerModalTab === "season"}
                         {@const currentSeason =
                             playerStats.seasons.find(
-                                (s) => s.season === selectedYear,
+                                (s: any) => s.season === selectedYear,
                             ) || playerStats.seasons[0]}
                         <!-- Season Summary Stats -->
                         <div class="season-summary">
@@ -1682,6 +1682,32 @@
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
         background-clip: text;
+    }
+
+    /* Center the year selector text reliably across browsers.
+       Safari on iOS ignores Tailwind text-center on <select> unless we
+       explicitly use text-align-last and manual padding. */
+    .year-select {
+        text-align: center;
+        text-align-last: center;
+        -moz-text-align-last: center;
+        padding-left: 1rem;
+        padding-right: 1rem;
+    }
+
+    /* Hint that the standings table scrolls horizontally. The table has
+       min-w-[600px] so on a 390px phone the W-L column starts at the right
+       edge and is only partially visible — which is the scroll affordance
+       we want. The scrollbar at the bottom reinforces it. */
+    .standings-scroll {
+        scrollbar-width: thin;
+    }
+    .standings-scroll::-webkit-scrollbar {
+        height: 4px;
+    }
+    .standings-scroll::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.2);
+        border-radius: 2px;
     }
 
     /* Modal Styles */

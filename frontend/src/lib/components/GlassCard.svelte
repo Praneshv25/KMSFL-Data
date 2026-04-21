@@ -35,7 +35,7 @@
 
 <div
   class="
-    relative rounded-2xl p-6
+    relative rounded-2xl p-4 md:p-6
     bg-white/5 backdrop-blur-xl
     border transition-all duration-300
     {variantClasses[variant]}

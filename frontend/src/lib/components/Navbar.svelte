@@ -16,10 +16,10 @@
   let currentPath = $derived($page.url.pathname);
 </script>
 
-<nav class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50">
+<nav class="fixed bottom-4 md:bottom-6 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1rem)]">
   <div
     class="
-    flex items-center gap-1 px-4 py-3
+    flex items-center gap-0.5 md:gap-1 px-2 py-2 md:px-4 md:py-3
     bg-white/5 backdrop-blur-2xl
     border border-white/10
     rounded-full
@@ -34,7 +34,7 @@
         href={item.href}
         use:ripple
         class="
-          relative px-4 py-2 rounded-full
+          relative px-2.5 py-2 md:px-4 rounded-full
           text-sm font-medium
           transition-all duration-300
           hover:bg-white/10

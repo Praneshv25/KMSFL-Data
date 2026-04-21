@@ -57,7 +57,7 @@
     />
 </svelte:head>
 
-<div class="container mx-auto px-6 pt-6">
+<div class="container mx-auto px-3 md:px-6 pt-6">
     <!-- Header -->
     <header class="text-center mb-8">
         <h1
@@ -83,17 +83,17 @@
                     <div class="relative">
                         <!-- Year Badge - glassy orb behind team name -->
                         <div
-                            class="year-orb absolute -top-5 -left-4 w-24 h-24 rounded-full flex items-center justify-center z-0 pointer-events-none"
+                            class="year-orb absolute -top-4 left-1 md:-top-5 md:-left-4 w-20 h-20 md:w-24 md:h-24 rounded-full flex items-center justify-center z-0 pointer-events-none"
                         >
                             <span
-                                class="text-3xl tracking-wide text-amber-100/85"
+                                class="text-2xl md:text-3xl tracking-wide text-amber-100/85"
                                 style="font-family: 'Luckiest Guy', cursive; text-shadow: 0 2px 10px rgba(0,0,0,0.55), 0 0 18px rgba(251,146,60,0.4);"
                             >
                                 {champ.year}
                             </span>
                         </div>
 
-                        <div class="pt-10 relative z-10">
+                        <div class="pt-8 md:pt-10 relative z-10">
                             <!-- Team Name with Ember Effect -->
                             <h2
                                 class="text-2xl font-bold text-white mb-2"

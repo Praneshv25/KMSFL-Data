@@ -36,7 +36,7 @@
     <title>Record Book | The Elemental League</title>
 </svelte:head>
 
-<div class="container mx-auto px-6 pt-6">
+<div class="container mx-auto px-3 md:px-6 pt-6">
     <header class="text-center mb-8">
         <h1
             class="text-5xl md:text-6xl"
@@ -56,10 +56,10 @@
             All-Time Records
         </h2>
         <div class="overflow-x-auto">
-            <table class="w-full">
+            <table class="w-full text-sm md:text-base">
                 <thead>
-                    <tr class="text-white/60 text-sm border-b border-white/10">
-                        <th class="text-left py-4 px-4">
+                    <tr class="text-white/60 text-xs md:text-sm border-b border-white/10">
+                        <th class="text-left py-3 px-2 md:py-4 md:px-4">
                             <button
                                 onclick={() => sortBy("category")}
                                 use:ripple
@@ -72,8 +72,8 @@
                                     : ""}
                             </button>
                         </th>
-                        <th class="text-center py-4 px-4">Value</th>
-                        <th class="text-left py-4 px-4">
+                        <th class="text-center py-3 px-2 md:py-4 md:px-4">Value</th>
+                        <th class="text-left py-3 px-2 md:py-4 md:px-4">
                             <button
                                 onclick={() => sortBy("holder")}
                                 use:ripple
@@ -94,16 +94,16 @@
                             animate:flip={{ duration: 300 }}
                             class="border-b border-white/5 hover:bg-white/5 transition-colors"
                         >
-                            <td class="py-4 px-4 font-medium text-white"
+                            <td class="py-3 px-2 md:py-4 md:px-4 font-medium text-white"
                                 >{record.category}</td
                             >
-                            <td class="py-4 px-4 text-center">
+                            <td class="py-3 px-2 md:py-4 md:px-4 text-center">
                                 <span
-                                    class="font-mono text-lg font-bold text-gradient"
+                                    class="font-mono text-base md:text-lg font-bold text-gradient whitespace-nowrap"
                                     >{record.value}</span
                                 >
                             </td>
-                            <td class="py-4 px-4 text-white/80"
+                            <td class="py-3 px-2 md:py-4 md:px-4 text-white/80"
                                 >{record.holder}</td
                             >
                         </tr>
