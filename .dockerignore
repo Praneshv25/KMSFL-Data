@@ -1,0 +1,54 @@
+# Generic repo junk
+.git
+.gitignore
+.DS_Store
+*.log
+*.tmp
+*.temp
+
+# Secrets & local env
+.env
+**/.env
+**/.env.local
+!**/.env.example
+espn_cookies.json
+.auth/
+
+# Python build artifacts
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/*.pyd
+.venv
+venv
+env
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Frontend build artifacts
+frontend/node_modules
+frontend/.svelte-kit
+frontend/build
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Misc large files not needed in the image
+storyboard.pdf
+storyboard_pages/
+project\ plan.pdf
+legacy-dashboard/
+docs/
+scrapers/
+scripts/
+data/*.json
+data/screenshots/
+data/playoff_screenshots/
+data/user_screenshots/
+data/sleeper_*.json
+data/nfl_data.db
+data/team_mappings.txt
+deploy/
+.github/
+README.md

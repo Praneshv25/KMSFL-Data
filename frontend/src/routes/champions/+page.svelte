@@ -3,7 +3,7 @@
     import { ignite } from "$lib/actions";
     import { spring } from "svelte/motion";
 
-    const API_BASE = "http://localhost:8000/api";
+    const API_BASE = "/api";
 
     // Get data from load function
     let { data } = $props();

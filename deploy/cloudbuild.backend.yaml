@@ -1,0 +1,16 @@
+# Cloud Build config for the FastAPI backend.
+# Invoked by deploy/deploy.sh:
+#   gcloud builds submit --config deploy/cloudbuild.backend.yaml \
+#       --substitutions _IMAGE=<image-tag> .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "backend/Dockerfile", "-t", "${_IMAGE}", "."]
+  - name: gcr.io/cloud-builders/docker
+    args: ["push", "${_IMAGE}"]
+
+images:
+  - "${_IMAGE}"
+
+options:
+  # Emit build logs only to Cloud Logging so we don't need a custom GCS bucket.
+  logging: CLOUD_LOGGING_ONLY

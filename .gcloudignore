@@ -1,0 +1,45 @@
+.git
+.gitignore
+.DS_Store
+*.log
+
+# Secrets
+.env
+**/.env
+**/.env.local
+espn_cookies.json
+.auth/
+
+# Python artifacts
+**/__pycache__
+**/*.pyc
+.venv
+venv
+env
+
+# Frontend artifacts
+frontend/node_modules
+frontend/.svelte-kit
+frontend/build
+
+# Large source assets not needed for deploys
+storyboard.pdf
+storyboard_pages/
+project\ plan.pdf
+legacy-dashboard/
+docs/
+scrapers/
+scripts/
+
+# Non-DB data (JSON snapshots + screenshots + player dump)
+data/*.json
+data/screenshots/
+data/playoff_screenshots/
+data/user_screenshots/
+data/sleeper_*.json
+data/nfl_data.db
+data/team_mappings.txt
+
+# Agent + tooling
+.github/
+.cursor/
