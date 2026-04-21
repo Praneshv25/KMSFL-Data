@@ -27,14 +27,34 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# CORS for frontend
+# CORS for frontend.
+# In production on Cloud Run the backend is private and called server-to-server
+# by the SvelteKit proxy, so CORS is effectively unused. We still configure it
+# so direct local dev (http://localhost:5173) keeps working, and expose an
+# env-driven override for anyone who wants to whitelist additional origins.
+_default_origins = [
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "http://localhost:3000",
+]
+_extra_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:5174", "http://localhost:3000"],
+    allow_origins=_default_origins + _extra_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/healthz")
+def healthz():
+    """Lightweight liveness probe for Cloud Run."""
+    return {"status": "ok"}
 
 # ============================================
 # Database utilities
@@ -1741,7 +1761,8 @@ Provide a brief, engaging 1-2 sentence summary of the findings. Be specific abou
 
 
 # Run with: uvicorn main:app --reload --port 8000
+# Cloud Run injects PORT; locally it defaults to 8000.
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
 
