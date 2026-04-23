@@ -635,7 +635,7 @@
 
                                 <!-- Expanded Rosters -->
                                 {#if expandedMatchup?.home === matchup.home_team && expandedMatchup?.away === matchup.away_team}
-                                    <div class="border-t border-white/10 p-4">
+                                    <div class="border-t border-white/10 p-2 sm:p-4">
                                         {#if loadingRosters}
                                             <div
                                                 class="text-center py-8 text-white/40"
@@ -644,203 +644,106 @@
                                             </div>
                                         {:else}
                                             <div
-                                                class="grid grid-cols-1 lg:grid-cols-2 gap-4"
+                                                class="grid grid-cols-2 gap-2 sm:gap-4"
                                             >
-                                                <!-- Home Roster -->
-                                                <div>
-                                                    <h4
-                                                        class="font-bold text-center mb-3 text-amber-300"
-                                                    >
-                                                        {matchup.home_team}
-                                                    </h4>
-                                                    <div class="space-y-1">
-                                                        {#each sortByPosition(homeRoster.starters) as player}
-                                                            <button
-                                                                onclick={() =>
-                                                                    openPlayerModal(
-                                                                        player,
-                                                                    )}
-                                                                class="w-full flex items-center justify-between p-2 bg-white/5 rounded hover:bg-white/10 transition-colors text-left"
-                                                            >
-                                                                <div
-                                                                    class="flex items-center gap-2"
-                                                                >
-                                                                    <span
-                                                                        class="text-xs px-1.5 py-0.5 rounded bg-white/10 text-white/60"
-                                                                        >{player.position}</span
-                                                                    >
-                                                                    <span
-                                                                        class="text-white text-sm"
-                                                                        >{player.player_name}</span
-                                                                    >
-                                                                </div>
-                                                                <div
-                                                                    class="flex items-center gap-2"
-                                                                >
-                                                                    {#if player.projected > 0}
-                                                                        <span
-                                                                            class="text-xs text-white/30"
-                                                                        >
-                                                                            proj:
-                                                                            {player.projected?.toFixed(
-                                                                                2,
-                                                                            )}
-                                                                        </span>
-                                                                    {/if}
-                                                                    <span
-                                                                        class="font-mono text-sm font-bold {player.points >
-                                                                        15
-                                                                            ? 'text-green-400'
-                                                                            : player.points >
-                                                                                10
-                                                                              ? 'text-amber-300'
-                                                                              : 'text-white/60'}"
-                                                                    >
-                                                                        {player.points?.toFixed(
-                                                                            2,
-                                                                        ) ||
-                                                                            "0.00"}
-                                                                    </span>
-                                                                </div>
-                                                            </button>
-                                                        {/each}
-                                                        {#if homeRoster.bench?.length > 0}
-                                                            <div
-                                                                class="text-xs text-white/40 mt-2 mb-1 uppercase"
-                                                            >
-                                                                Bench
-                                                            </div>
-                                                            {#each homeRoster.bench as player}
+                                                {#each [{ label: matchup.home_team, color: "text-amber-300", accent: "text-amber-300", roster: homeRoster }, { label: matchup.away_team, color: "text-blue-300", accent: "text-blue-300", roster: awayRoster }] as side}
+                                                    <div class="min-w-0">
+                                                        <h4
+                                                            class="font-bold text-center mb-2 sm:mb-3 text-xs sm:text-base truncate {side.color}"
+                                                        >
+                                                            {side.label}
+                                                        </h4>
+                                                        <div class="space-y-1">
+                                                            {#each sortByPosition(side.roster.starters) as player}
                                                                 <button
                                                                     onclick={() =>
                                                                         openPlayerModal(
                                                                             player,
                                                                         )}
-                                                                    class="w-full flex items-center justify-between p-2 bg-white/3 rounded hover:bg-white/5 transition-colors text-left opacity-60"
+                                                                    class="w-full flex items-center justify-between gap-1.5 p-1.5 sm:p-2 bg-white/5 rounded hover:bg-white/10 transition-colors text-left"
                                                                 >
                                                                     <div
-                                                                        class="flex items-center gap-2"
+                                                                        class="flex items-center gap-1.5 min-w-0 flex-1"
                                                                     >
                                                                         <span
-                                                                            class="text-xs px-1.5 py-0.5 rounded bg-white/10 text-white/60"
+                                                                            class="text-[10px] sm:text-xs px-1 sm:px-1.5 py-0.5 rounded bg-white/10 text-white/60 flex-shrink-0"
                                                                             >{player.position}</span
                                                                         >
                                                                         <span
-                                                                            class="text-white text-sm"
+                                                                            class="text-white text-xs sm:text-sm truncate"
                                                                             >{player.player_name}</span
                                                                         >
                                                                     </div>
-                                                                    <span
-                                                                        class="font-mono text-sm text-white/40"
+                                                                    <div
+                                                                        class="flex items-center gap-2 flex-shrink-0"
                                                                     >
-                                                                        {player.points?.toFixed(
-                                                                            2,
-                                                                        ) ||
-                                                                            "0.00"}
-                                                                    </span>
-                                                                </button>
-                                                            {/each}
-                                                        {/if}
-                                                    </div>
-                                                </div>
-
-                                                <!-- Away Roster -->
-                                                <div>
-                                                    <h4
-                                                        class="font-bold text-center mb-3 text-blue-300"
-                                                    >
-                                                        {matchup.away_team}
-                                                    </h4>
-                                                    <div class="space-y-1">
-                                                        {#each sortByPosition(awayRoster.starters) as player}
-                                                            <button
-                                                                onclick={() =>
-                                                                    openPlayerModal(
-                                                                        player,
-                                                                    )}
-                                                                class="w-full flex items-center justify-between p-2 bg-white/5 rounded hover:bg-white/10 transition-colors text-left"
-                                                            >
-                                                                <div
-                                                                    class="flex items-center gap-2"
-                                                                >
-                                                                    <span
-                                                                        class="text-xs px-1.5 py-0.5 rounded bg-white/10 text-white/60"
-                                                                        >{player.position}</span
-                                                                    >
-                                                                    <span
-                                                                        class="text-white text-sm"
-                                                                        >{player.player_name}</span
-                                                                    >
-                                                                </div>
-                                                                <div
-                                                                    class="flex items-center gap-2"
-                                                                >
-                                                                    {#if player.projected > 0}
+                                                                        {#if player.projected > 0}
+                                                                            <span
+                                                                                class="hidden sm:inline text-xs text-white/30"
+                                                                            >
+                                                                                proj:
+                                                                                {player.projected?.toFixed(
+                                                                                    2,
+                                                                                )}
+                                                                            </span>
+                                                                        {/if}
                                                                         <span
-                                                                            class="text-xs text-white/30"
+                                                                            class="font-mono text-xs sm:text-sm font-bold {player.points >
+                                                                            15
+                                                                                ? 'text-green-400'
+                                                                                : player.points >
+                                                                                    10
+                                                                                  ? side.accent
+                                                                                  : 'text-white/60'}"
                                                                         >
-                                                                            proj:
-                                                                            {player.projected?.toFixed(
+                                                                            {player.points?.toFixed(
                                                                                 2,
-                                                                            )}
+                                                                            ) ||
+                                                                                "0.00"}
                                                                         </span>
-                                                                    {/if}
-                                                                    <span
-                                                                        class="font-mono text-sm font-bold {player.points >
-                                                                        15
-                                                                            ? 'text-green-400'
-                                                                            : player.points >
-                                                                                10
-                                                                              ? 'text-amber-300'
-                                                                              : 'text-white/60'}"
-                                                                    >
-                                                                        {player.points?.toFixed(
-                                                                            2,
-                                                                        ) ||
-                                                                            "0.00"}
-                                                                    </span>
-                                                                </div>
-                                                            </button>
-                                                        {/each}
-                                                        {#if awayRoster.bench?.length > 0}
-                                                            <div
-                                                                class="text-xs text-white/40 mt-2 mb-1 uppercase"
-                                                            >
-                                                                Bench
-                                                            </div>
-                                                            {#each awayRoster.bench as player}
-                                                                <button
-                                                                    onclick={() =>
-                                                                        openPlayerModal(
-                                                                            player,
-                                                                        )}
-                                                                    class="w-full flex items-center justify-between p-2 bg-white/3 rounded hover:bg-white/5 transition-colors text-left opacity-60"
-                                                                >
-                                                                    <div
-                                                                        class="flex items-center gap-2"
-                                                                    >
-                                                                        <span
-                                                                            class="text-xs px-1.5 py-0.5 rounded bg-white/10 text-white/60"
-                                                                            >{player.position}</span
-                                                                        >
-                                                                        <span
-                                                                            class="text-white text-sm"
-                                                                            >{player.player_name}</span
-                                                                        >
                                                                     </div>
-                                                                    <span
-                                                                        class="font-mono text-sm text-white/40"
-                                                                    >
-                                                                        {player.points?.toFixed(
-                                                                            2,
-                                                                        ) ||
-                                                                            "0.00"}
-                                                                    </span>
                                                                 </button>
                                                             {/each}
-                                                        {/if}
+                                                            {#if side.roster.bench?.length > 0}
+                                                                <div
+                                                                    class="text-[10px] sm:text-xs text-white/40 mt-2 mb-1 uppercase"
+                                                                >
+                                                                    Bench
+                                                                </div>
+                                                                {#each side.roster.bench as player}
+                                                                    <button
+                                                                        onclick={() =>
+                                                                            openPlayerModal(
+                                                                                player,
+                                                                            )}
+                                                                        class="w-full flex items-center justify-between gap-1.5 p-1.5 sm:p-2 bg-white/3 rounded hover:bg-white/5 transition-colors text-left opacity-60"
+                                                                    >
+                                                                        <div
+                                                                            class="flex items-center gap-1.5 min-w-0 flex-1"
+                                                                        >
+                                                                            <span
+                                                                                class="text-[10px] sm:text-xs px-1 sm:px-1.5 py-0.5 rounded bg-white/10 text-white/60 flex-shrink-0"
+                                                                                >{player.position}</span
+                                                                            >
+                                                                            <span
+                                                                                class="text-white text-xs sm:text-sm truncate"
+                                                                                >{player.player_name}</span
+                                                                            >
+                                                                        </div>
+                                                                        <span
+                                                                            class="font-mono text-xs sm:text-sm text-white/40 flex-shrink-0"
+                                                                        >
+                                                                            {player.points?.toFixed(
+                                                                                2,
+                                                                            ) ||
+                                                                                "0.00"}
+                                                                        </span>
+                                                                    </button>
+                                                                {/each}
+                                                            {/if}
+                                                        </div>
                                                     </div>
-                                                </div>
+                                                {/each}
                                             </div>
                                         {/if}
                                     </div>
@@ -924,18 +827,34 @@
                         picks
                     </p>
 
-                    <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
-                        <table class="w-full">
+                    <div class="max-h-[600px] overflow-y-auto">
+                        <table class="w-full table-fixed">
                             <thead class="draft-thead">
                                 <tr
-                                    class="text-amber-200/80 text-sm border-b border-amber-500/30"
+                                    class="text-amber-200/80 text-xs sm:text-sm border-b border-amber-500/30"
                                 >
-                                    <th class="text-left py-3 px-4">Pick</th>
-                                    <th class="text-left py-3 px-4">Team</th>
-                                    <th class="text-left py-3 px-4">Player</th>
-                                    <th class="text-center py-3 px-4">Pos</th>
-                                    <th class="text-left py-3 px-4">NFL Team</th
+                                    <th
+                                        class="text-left py-2 sm:py-3 px-2 sm:px-4 w-[60px] sm:w-auto"
+                                        >Pick</th
                                     >
+                                    <th
+                                        class="text-left py-2 sm:py-3 px-2 sm:px-4 w-[90px] sm:w-auto"
+                                        >Team</th
+                                    >
+                                    <th
+                                        class="text-left py-2 sm:py-3 px-2 sm:px-4"
+                                        >Player</th
+                                    >
+                                    <th
+                                        class="text-center py-2 sm:py-3 px-1 sm:px-4 w-[44px] sm:w-auto"
+                                        >Pos</th
+                                    >
+                                    <th
+                                        class="text-left py-2 sm:py-3 px-1 sm:px-4 w-[44px] sm:w-auto"
+                                    >
+                                        <span class="sm:hidden">NFL</span>
+                                        <span class="hidden sm:inline">NFL Team</span>
+                                    </th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -943,24 +862,27 @@
                                     <tr
                                         class="border-b border-white/5 hover:bg-white/5 transition-colors"
                                     >
-                                        <td class="py-3 px-4">
+                                        <td
+                                            class="py-2 sm:py-3 px-2 sm:px-4 whitespace-nowrap"
+                                        >
                                             <span
-                                                class="font-mono text-amber-300"
+                                                class="font-mono text-amber-300 text-xs sm:text-base"
                                             >
                                                 {pick.round}.{pick.pick}
                                             </span>
                                             <span
-                                                class="text-white/40 text-xs ml-2"
+                                                class="hidden sm:inline text-white/40 text-xs ml-2"
                                             >
                                                 ({pick.overall_pick})
                                             </span>
                                         </td>
                                         <td
-                                            class="py-3 px-4 text-white/60 text-sm"
-                                            >{pick.team}</td
+                                            class="py-2 sm:py-3 px-2 sm:px-4 text-white/60 text-xs sm:text-sm truncate"
+                                            title={pick.team}>{pick.team}</td
                                         >
                                         <td
-                                            class="py-3 px-4 font-medium text-white cursor-pointer hover:text-amber-300 transition-colors"
+                                            class="py-2 sm:py-3 px-2 sm:px-4 font-medium text-white text-xs sm:text-base cursor-pointer hover:text-amber-300 transition-colors truncate"
+                                            title={pick.player_name}
                                             onclick={() =>
                                                 openPlayerModal({
                                                     player_name:
@@ -968,9 +890,11 @@
                                                     position: pick.position,
                                                 })}>{pick.player_name}</td
                                         >
-                                        <td class="py-3 px-4 text-center">
+                                        <td
+                                            class="py-2 sm:py-3 px-1 sm:px-4 text-center"
+                                        >
                                             <span
-                                                class="px-2 py-1 rounded text-xs font-bold
+                                                class="px-1.5 sm:px-2 py-0.5 sm:py-1 rounded text-[10px] sm:text-xs font-bold
                                                 {pick.position === 'QB'
                                                     ? 'bg-red-500/30 text-red-300'
                                                     : pick.position === 'RB'
@@ -990,7 +914,8 @@
                                                 {pick.position}
                                             </span>
                                         </td>
-                                        <td class="py-3 px-4 text-white/50"
+                                        <td
+                                            class="py-2 sm:py-3 px-1 sm:px-4 text-white/50 text-xs sm:text-sm"
                                             >{pick.nfl_team || "-"}</td
                                         >
                                     </tr>
@@ -1883,6 +1808,10 @@
         left: 0;
         right: 0;
         bottom: 0;
+        /* Use dvh so mobile browsers account for URL bar showing/hiding
+           while scrolling - prevents content from being hidden under chrome. */
+        height: 100vh;
+        height: 100dvh;
         background: rgba(4, 12, 28, 0.45);
         backdrop-filter: blur(16px) saturate(140%);
         -webkit-backdrop-filter: blur(16px) saturate(140%);
@@ -1905,6 +1834,7 @@
         width: 100%;
         max-width: 900px;
         max-height: calc(100vh - 8rem);
+        max-height: calc(100dvh - 8rem);
         overflow: hidden;
         box-shadow:
             0 25px 50px -12px rgba(0, 0, 0, 0.6),
@@ -2049,29 +1979,51 @@
         background: rgba(56, 189, 248, 0.08);
         border: 1px solid rgba(56, 189, 248, 0.2);
         border-radius: 1rem;
-        padding: 1.25rem;
+        padding: 0.75rem;
         display: flex;
         flex-wrap: wrap;
         justify-content: space-around;
-        gap: 1rem;
-        margin-bottom: 1.5rem;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+    }
+    @media (min-width: 640px) {
+        .season-summary {
+            padding: 1.25rem;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
     }
 
     .summary-stat {
         text-align: center;
+        flex: 1 1 auto;
+        min-width: 0;
     }
 
     .summary-value {
-        font-size: 1.75rem;
+        font-size: 1.1rem;
         font-weight: bold;
         color: rgb(125, 211, 252); /* sky-300 */
+        line-height: 1.15;
+    }
+    @media (min-width: 640px) {
+        .summary-value {
+            font-size: 1.75rem;
+        }
     }
 
     .summary-label {
-        font-size: 0.7rem;
+        font-size: 0.625rem;
         color: rgba(255, 255, 255, 0.5);
         text-transform: uppercase;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.3px;
+        white-space: nowrap;
+    }
+    @media (min-width: 640px) {
+        .summary-label {
+            font-size: 0.7rem;
+            letter-spacing: 0.5px;
+        }
     }
 
     .summary-stat.highlight .summary-value {
@@ -2088,7 +2040,12 @@
     .stats-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 0.875rem;
+        font-size: 0.7rem;
+    }
+    @media (min-width: 640px) {
+        .stats-table {
+            font-size: 0.875rem;
+        }
     }
 
     .stats-table thead {
@@ -2096,18 +2053,31 @@
     }
 
     .stats-table th {
-        padding: 0.75rem 0.5rem;
+        padding: 0.45rem 0.3rem;
         text-align: left;
         font-weight: 600;
         color: rgb(186, 230, 253); /* sky-200 */
         border-bottom: 1px solid rgba(56, 189, 248, 0.18);
-        font-size: 0.8rem;
+        font-size: 0.625rem;
+        white-space: nowrap;
+    }
+    @media (min-width: 640px) {
+        .stats-table th {
+            padding: 0.75rem 0.5rem;
+            font-size: 0.8rem;
+        }
     }
 
     .stats-table td {
-        padding: 0.6rem 0.5rem;
+        padding: 0.4rem 0.3rem;
         border-bottom: 1px solid rgba(255, 255, 255, 0.05);
         color: rgba(255, 255, 255, 0.85);
+        white-space: nowrap;
+    }
+    @media (min-width: 640px) {
+        .stats-table td {
+            padding: 0.6rem 0.5rem;
+        }
     }
 
     .stats-table tbody tr:hover {

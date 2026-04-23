@@ -16,7 +16,7 @@
 
     // Example queries for inspiration
     const exampleQueries = [
-        "Show average PPG by manager for each season",
+        "Average PPG by manager per season",
         "Who has the most all-time wins?",
         "What's each manager's playoff record?",
         "Which draft position produces the most championships?",

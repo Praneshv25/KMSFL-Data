@@ -648,76 +648,107 @@
                                 <button
                                     type="button"
                                     onclick={() => toggleMatchup(m)}
-                                    class="w-full text-left flex items-center gap-3 p-3 cursor-pointer"
+                                    class="w-full text-left p-3 cursor-pointer"
                                 >
-                                    <div
-                                        class="w-8 text-center {m.result ===
-                                        'W'
-                                            ? 'text-green-400'
-                                            : m.result === 'L'
-                                              ? 'text-red-400'
-                                              : 'text-white/50'}"
-                                    >
+                                    <div class="flex items-start gap-3">
                                         <div
-                                            class="font-bold text-lg leading-none"
+                                            class="w-7 pt-0.5 text-center flex-shrink-0 {m.result ===
+                                            'W'
+                                                ? 'text-green-400'
+                                                : m.result === 'L'
+                                                  ? 'text-red-400'
+                                                  : 'text-white/50'}"
                                         >
-                                            {m.result}
+                                            <div
+                                                class="font-bold text-lg leading-none"
+                                            >
+                                                {m.result}
+                                            </div>
                                         </div>
-                                    </div>
-                                    <div class="flex-1 min-w-0">
+                                        <div class="flex-1 min-w-0">
+                                            <div
+                                                class="flex flex-wrap items-center gap-x-2 gap-y-1"
+                                            >
+                                                <span
+                                                    class="font-mono text-sm text-white/80"
+                                                    >{m.season_year} · W{m.week}</span
+                                                >
+                                                <span
+                                                    class="px-2 py-0.5 rounded-full text-[11px] border {gameTypeStyle(
+                                                        m.game_type,
+                                                    )}"
+                                                >
+                                                    {m.game_type}{m.round
+                                                        ? ` · ${m.round}`
+                                                        : ""}
+                                                </span>
+                                            </div>
+                                            <div
+                                                class="text-[11px] text-white/40 mt-1 truncate"
+                                            >
+                                                {m.manager_team} vs {m.opponent_team}
+                                            </div>
+                                            <div
+                                                class="mt-1.5 font-mono text-base sm:hidden"
+                                            >
+                                                <span
+                                                    class={m.result === "W"
+                                                        ? "text-green-400 font-bold"
+                                                        : "text-white/70"}
+                                                >
+                                                    {m.manager_score?.toFixed(
+                                                        2,
+                                                    ) ?? "—"}
+                                                </span>
+                                                <span
+                                                    class="text-white/30 mx-1"
+                                                    >–</span
+                                                >
+                                                <span
+                                                    class={m.result === "L"
+                                                        ? "text-red-400 font-bold"
+                                                        : "text-white/70"}
+                                                >
+                                                    {m.opponent_score?.toFixed(
+                                                        2,
+                                                    ) ?? "—"}
+                                                </span>
+                                            </div>
+                                        </div>
                                         <div
-                                            class="flex flex-wrap items-center gap-2"
+                                            class="hidden sm:block text-right font-mono text-sm whitespace-nowrap pt-0.5"
                                         >
                                             <span
-                                                class="font-mono text-sm text-white/80"
-                                                >{m.season_year} · W{m.week}</span
+                                                class={m.result === "W"
+                                                    ? "text-green-400 font-bold"
+                                                    : "text-white/70"}
+                                            >
+                                                {m.manager_score?.toFixed(2) ??
+                                                    "—"}
+                                            </span>
+                                            <span class="text-white/30 mx-1"
+                                                >–</span
                                             >
                                             <span
-                                                class="px-2 py-0.5 rounded-full text-[11px] border {gameTypeStyle(
-                                                    m.game_type,
-                                                )}"
+                                                class={m.result === "L"
+                                                    ? "text-red-400 font-bold"
+                                                    : "text-white/70"}
                                             >
-                                                {m.game_type}{m.round
-                                                    ? ` · ${m.round}`
-                                                    : ""}
+                                                {m.opponent_score?.toFixed(
+                                                    2,
+                                                ) ?? "—"}
                                             </span>
                                         </div>
-                                        <div
-                                            class="text-xs text-white/40 mt-0.5 truncate"
-                                        >
-                                            {m.manager_team} vs {m.opponent_team}
-                                        </div>
-                                    </div>
-                                    <div
-                                        class="text-right font-mono text-sm whitespace-nowrap"
-                                    >
                                         <span
-                                            class={m.result === "W"
-                                                ? "text-green-400 font-bold"
-                                                : "text-white/70"}
+                                            class="text-white/40 text-sm pt-1 flex-shrink-0"
+                                            >{expanded ? "▼" : "▶"}</span
                                         >
-                                            {m.manager_score?.toFixed(2) ??
-                                                "—"}
-                                        </span>
-                                        <span class="text-white/30 mx-1">–</span>
-                                        <span
-                                            class={m.result === "L"
-                                                ? "text-red-400 font-bold"
-                                                : "text-white/70"}
-                                        >
-                                            {m.opponent_score?.toFixed(2) ??
-                                                "—"}
-                                        </span>
                                     </div>
-                                    <span
-                                        class="text-white/40 text-sm ml-1 flex-shrink-0"
-                                        >{expanded ? "▼" : "▶"}</span
-                                    >
                                 </button>
 
                                 {#if expanded}
                                     <div
-                                        class="border-t border-sky-500/20 p-4 bg-sky-950/30"
+                                        class="border-t border-sky-500/20 p-2 sm:p-4 bg-sky-950/30"
                                     >
                                         {#if !bundle || bundle.loading}
                                             <div
@@ -733,12 +764,12 @@
                                             </div>
                                         {:else}
                                             <div
-                                                class="grid grid-cols-1 md:grid-cols-2 gap-4"
+                                                class="grid grid-cols-2 gap-2 sm:gap-4"
                                             >
                                                 {#each [{ label: m.manager_team, color: "text-sky-300", roster: bundle.manager }, { label: m.opponent_team, color: "text-amber-300", roster: bundle.opponent }] as side}
-                                                    <div>
+                                                    <div class="min-w-0">
                                                         <h4
-                                                            class="font-bold text-center mb-2 text-sm {side.color}"
+                                                            class="font-bold text-center mb-2 text-xs sm:text-sm truncate {side.color}"
                                                         >
                                                             {side.label}
                                                         </h4>
@@ -756,17 +787,17 @@
                                                                                 0,
                                                                             player.projected,
                                                                         )}
-                                                                    class="w-full flex items-center justify-between p-2 bg-white/5 hover:bg-sky-500/10 hover:border-sky-400/40 border border-transparent rounded text-left transition-colors cursor-pointer"
+                                                                    class="w-full flex items-center justify-between gap-1.5 p-1.5 sm:p-2 bg-white/5 hover:bg-sky-500/10 hover:border-sky-400/40 border border-transparent rounded text-left transition-colors cursor-pointer"
                                                                 >
                                                                     <div
-                                                                        class="flex items-center gap-2 min-w-0"
+                                                                        class="flex items-center gap-1.5 min-w-0 flex-1"
                                                                     >
                                                                         <span
-                                                                            class="text-xs px-1.5 py-0.5 rounded bg-white/10 text-white/60 flex-shrink-0"
+                                                                            class="text-[10px] sm:text-xs px-1 sm:px-1.5 py-0.5 rounded bg-white/10 text-white/60 flex-shrink-0"
                                                                             >{player.position}</span
                                                                         >
                                                                         <span
-                                                                            class="text-white text-sm truncate"
+                                                                            class="text-white text-xs sm:text-sm truncate"
                                                                             >{player.player_name}</span
                                                                         >
                                                                     </div>
@@ -775,7 +806,7 @@
                                                                     >
                                                                         {#if player.projected && player.projected > 0}
                                                                             <span
-                                                                                class="text-xs text-white/30"
+                                                                                class="hidden sm:inline text-xs text-white/30"
                                                                             >
                                                                                 proj:
                                                                                 {player.projected.toFixed(
@@ -784,7 +815,7 @@
                                                                             </span>
                                                                         {/if}
                                                                         <span
-                                                                            class="font-mono text-sm font-bold {(player.points ||
+                                                                            class="font-mono text-xs sm:text-sm font-bold {(player.points ||
                                                                                 0) >
                                                                             15
                                                                                 ? 'text-green-400'
@@ -806,7 +837,7 @@
                                                             {/each}
                                                             {#if side.roster.bench?.length > 0}
                                                                 <div
-                                                                    class="text-xs text-white/40 mt-2 mb-1 uppercase tracking-wider"
+                                                                    class="text-[10px] sm:text-xs text-white/40 mt-2 mb-1 uppercase tracking-wider"
                                                                 >
                                                                     Bench
                                                                 </div>
@@ -823,22 +854,22 @@
                                                                                     0,
                                                                                 player.projected,
                                                                             )}
-                                                                        class="w-full flex items-center justify-between p-2 bg-white/5 hover:bg-sky-500/10 hover:border-sky-400/40 border border-transparent rounded text-left opacity-60 hover:opacity-100 transition-all cursor-pointer"
+                                                                        class="w-full flex items-center justify-between gap-1.5 p-1.5 sm:p-2 bg-white/5 hover:bg-sky-500/10 hover:border-sky-400/40 border border-transparent rounded text-left opacity-60 hover:opacity-100 transition-all cursor-pointer"
                                                                     >
                                                                         <div
-                                                                            class="flex items-center gap-2 min-w-0"
+                                                                            class="flex items-center gap-1.5 min-w-0 flex-1"
                                                                         >
                                                                             <span
-                                                                                class="text-xs px-1.5 py-0.5 rounded bg-white/10 text-white/60 flex-shrink-0"
+                                                                                class="text-[10px] sm:text-xs px-1 sm:px-1.5 py-0.5 rounded bg-white/10 text-white/60 flex-shrink-0"
                                                                                 >{player.position}</span
                                                                             >
                                                                             <span
-                                                                                class="text-white text-sm truncate"
+                                                                                class="text-white text-xs sm:text-sm truncate"
                                                                                 >{player.player_name}</span
                                                                             >
                                                                         </div>
                                                                         <span
-                                                                            class="font-mono text-sm text-white/40 flex-shrink-0"
+                                                                            class="font-mono text-xs sm:text-sm text-white/40 flex-shrink-0"
                                                                         >
                                                                             {(
                                                                                 player.points ||
@@ -1203,8 +1234,13 @@
         inset: 0;
         display: grid;
         place-items: center;
-        /* Extra bottom padding so the modal clears the floating navbar */
+        /* Extra bottom padding so the modal clears the floating navbar.
+           Using dvh so mobile browsers correctly account for the URL bar
+           showing/hiding while scrolling. */
         padding: 1rem 1rem 7rem 1rem;
+        /* Fall back to vh for older browsers, override with dvh. */
+        height: 100vh;
+        height: 100dvh;
         background: rgba(4, 12, 28, 0.45);
         backdrop-filter: blur(16px) saturate(140%);
         -webkit-backdrop-filter: blur(16px) saturate(140%);
@@ -1223,6 +1259,7 @@
         width: 100%;
         max-width: 42rem;
         max-height: calc(100vh - 8rem);
+        max-height: calc(100dvh - 8rem);
         display: flex;
         flex-direction: column;
         overflow: hidden;
@@ -1277,6 +1314,12 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        padding: 1rem 1.25rem 1.25rem 1.25rem;
+        padding: 0.75rem 0.75rem 1rem 0.75rem;
+    }
+    @media (min-width: 640px) {
+        .rivalry-modal-body,
+        .player-modal-body {
+            padding: 1rem 1.25rem 1.25rem 1.25rem;
+        }
     }
 </style>
