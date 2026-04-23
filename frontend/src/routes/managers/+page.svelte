@@ -9,7 +9,7 @@
 </script>
 
 <svelte:head>
-    <title>Managers | The Elemental League</title>
+    <title>Managers</title>
 </svelte:head>
 
 <div class="container mx-auto px-3 md:px-6 pt-6">

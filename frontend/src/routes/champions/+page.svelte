@@ -50,7 +50,7 @@
 </script>
 
 <svelte:head>
-    <title>Hall of Champions | The Elemental League</title>
+    <title>Hall of Champions</title>
     <meta
         name="description"
         content="Trophy wall - Every champion from 2019 to present"
@@ -212,13 +212,15 @@
                                                     >{matchup.home_team}</span
                                                 >
                                                 <span class="score total"
-                                                    >{matchup.home_total}</span
+                                                    >{matchup.home_total?.toFixed(2) ??
+                                                        matchup.home_total}</span
                                                 >
                                             </div>
                                             <div class="week-breakdown">
                                                 {#each matchup.week_scores as ws}
                                                     <span
-                                                        >W{ws.week}: {ws.home_score}</span
+                                                        >W{ws.week}: {ws.home_score?.toFixed(2) ??
+                                                            ws.home_score}</span
                                                     >
                                                 {/each}
                                             </div>
@@ -232,13 +234,15 @@
                                                     >{matchup.away_team}</span
                                                 >
                                                 <span class="score total"
-                                                    >{matchup.away_total}</span
+                                                    >{matchup.away_total?.toFixed(2) ??
+                                                        matchup.away_total}</span
                                                 >
                                             </div>
                                             <div class="week-breakdown">
                                                 {#each matchup.week_scores as ws}
                                                     <span
-                                                        >W{ws.week}: {ws.away_score}</span
+                                                        >W{ws.week}: {ws.away_score?.toFixed(2) ??
+                                                            ws.away_score}</span
                                                     >
                                                 {/each}
                                             </div>
@@ -254,7 +258,8 @@
                                                     >{matchup.home_team}</span
                                                 >
                                                 <span class="score"
-                                                    >{matchup.home_score}</span
+                                                    >{matchup.home_score?.toFixed(2) ??
+                                                        matchup.home_score}</span
                                                 >
                                             </div>
                                             <div
@@ -267,7 +272,8 @@
                                                     >{matchup.away_team}</span
                                                 >
                                                 <span class="score"
-                                                    >{matchup.away_score}</span
+                                                    >{matchup.away_score?.toFixed(2) ??
+                                                        matchup.away_score}</span
                                                 >
                                             </div>
                                         {/if}

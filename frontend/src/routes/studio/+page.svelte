@@ -87,7 +87,7 @@
 </script>
 
 <svelte:head>
-    <title>Ask Madden | The Elemental League</title>
+    <title>Ask Madden</title>
 </svelte:head>
 
 <div class="container mx-auto px-3 md:px-6 pt-6 max-w-4xl">

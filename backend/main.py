@@ -428,17 +428,53 @@ def get_manager(name: str):
             ORDER BY season_year DESC
         """, (name,))
         seasons = rows_to_dicts(cursor.fetchall())
-        
+
         if not seasons:
             raise HTTPException(status_code=404, detail=f"Manager '{name}' not found")
-        
+
         # Aggregate stats (playoff cutoff: 4 teams in 2019, 6 teams 2020+)
         total_wins = sum(s["wins"] for s in seasons)
         total_losses = sum(s["losses"] for s in seasons)
         championships = sum(1 for s in seasons if s["rank"] == 1)
         playoffs = sum(1 for s in seasons if (s["season_year"] == 2019 and s["rank"] <= 4) or (s["season_year"] > 2019 and s["rank"] <= 6))
         avg_pf = sum(s["points_for"] for s in seasons) / len(seasons)
-        
+
+        # Per-game averages split by regular season vs playoffs. `bracket_type`
+        # is NULL/'' for regular-season rows and one of
+        # 'Championship' / 'Consolation' / "Winner's Consolation" / 'Toilet Bowl'
+        # for postseason rows. Playoff PPG only counts the winner's bracket
+        # ('Championship'); consolation-style games are excluded entirely so
+        # they don't pad either average. 2019's two-week playoff weeks are
+        # stored as separate matchup rows and each counts as a game.
+        cursor = conn.execute("""
+            SELECT
+                m.bracket_type,
+                m.home_score, m.away_score,
+                t1.owner AS home_owner, t2.owner AS away_owner
+            FROM matchups m
+            JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
+            JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
+            WHERE t1.owner = ? OR t2.owner = ?
+        """, (name, name))
+
+        reg_pts = reg_games = 0
+        po_pts = po_games = 0
+        for row in cursor.fetchall():
+            pts = row["home_score"] if row["home_owner"] == name else row["away_score"]
+            if pts is None:
+                continue
+            bracket = row["bracket_type"]
+            if not bracket:
+                reg_pts += pts
+                reg_games += 1
+            elif bracket == "Championship":
+                po_pts += pts
+                po_games += 1
+            # Consolation / Winner's Consolation / Toilet Bowl are excluded.
+
+        avg_ppg_regular = round(reg_pts / reg_games, 1) if reg_games else 0
+        avg_ppg_playoff = round(po_pts / po_games, 1) if po_games else 0
+
     return {
         "name": name,
         "all_time_record": f"{total_wins}-{total_losses}",
@@ -447,8 +483,12 @@ def get_manager(name: str):
         "championships": championships,
         "playoff_appearances": playoffs,
         "avg_points_for": round(avg_pf, 1),
+        "avg_ppg_regular": avg_ppg_regular,
+        "avg_ppg_playoff": avg_ppg_playoff,
+        "regular_games": reg_games,
+        "playoff_games": po_games,
         "seasons_played": len(seasons),
-        "season_history": seasons
+        "season_history": seasons,
     }
 
 @app.get("/api/draft")
@@ -953,17 +993,22 @@ def get_head_to_head(manager1: str = Query(...), manager2: str = Query(...)):
 
 @app.get("/api/rivalries/{manager_name}")
 def get_rivalries(manager_name: str):
-    """Get head-to-head records against all opponents for a manager"""
+    """Get head-to-head records against all opponents for a manager.
+
+    Includes regular-season games (bracket_type NULL/'') plus championship
+    bracket playoff games only. Consolation / Winner's Consolation / Toilet
+    Bowl games are excluded so rivalry records reflect meaningful matchups.
+    """
     with get_db() as conn:
-        # Get all matchups involving this manager
         cursor = conn.execute("""
-            SELECT 
+            SELECT
                 m.season_year, m.home_team, m.away_team, m.home_score, m.away_score,
                 t1.owner as home_owner, t2.owner as away_owner
             FROM matchups m
             JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
             JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
-            WHERE t1.owner = ? OR t2.owner = ?
+            WHERE (t1.owner = ? OR t2.owner = ?)
+              AND (m.bracket_type IS NULL OR m.bracket_type = '' OR m.bracket_type = 'Championship')
         """, (manager_name, manager_name))
         matchups = cursor.fetchall()
     
@@ -1005,6 +1050,72 @@ def get_rivalries(manager_name: str):
     rivalries.sort(key=lambda x: x["total_games"], reverse=True)
     
     return {"manager": manager_name, "rivalries": rivalries}
+
+
+@app.get("/api/rivalries/{manager_name}/{opponent_name}/matchups")
+def get_rivalry_matchups(manager_name: str, opponent_name: str):
+    """All head-to-head matchups between two managers.
+
+    Returns every game they played regardless of bracket type, with labels so
+    the UI can tag each game as Regular Season / Championship / Consolation /
+    Winner's Consolation / Toilet Bowl. Ordered newest first.
+    """
+    with get_db() as conn:
+        cursor = conn.execute("""
+            SELECT
+                m.season_year, m.week, m.bracket_type, m.round,
+                m.home_team, m.away_team, m.home_score, m.away_score,
+                t1.owner AS home_owner, t2.owner AS away_owner
+            FROM matchups m
+            JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
+            JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
+            WHERE ((t1.owner = ? AND t2.owner = ?) OR (t1.owner = ? AND t2.owner = ?))
+            ORDER BY m.season_year DESC, m.week DESC
+        """, (manager_name, opponent_name, opponent_name, manager_name))
+        rows = cursor.fetchall()
+
+    matchups = []
+    for r in rows:
+        home_is_manager = r["home_owner"] == manager_name
+        manager_score = r["home_score"] if home_is_manager else r["away_score"]
+        opponent_score = r["away_score"] if home_is_manager else r["home_score"]
+        manager_team = r["home_team"] if home_is_manager else r["away_team"]
+        opponent_team = r["away_team"] if home_is_manager else r["home_team"]
+
+        if manager_score is None or opponent_score is None:
+            result = "N/A"
+        elif manager_score > opponent_score:
+            result = "W"
+        elif manager_score < opponent_score:
+            result = "L"
+        else:
+            result = "T"
+
+        bracket = r["bracket_type"] or ""
+        if not bracket:
+            game_type = "Regular Season"
+        else:
+            game_type = bracket  # Championship / Consolation / Winner's Consolation / Toilet Bowl
+
+        matchups.append({
+            "season_year": r["season_year"],
+            "week": r["week"],
+            "bracket_type": bracket or None,
+            "round": r["round"],
+            "game_type": game_type,
+            "manager_team": manager_team,
+            "opponent_team": opponent_team,
+            "manager_score": manager_score,
+            "opponent_score": opponent_score,
+            "result": result,
+        })
+
+    return {
+        "manager": manager_name,
+        "opponent": opponent_name,
+        "matchups": matchups,
+    }
+
 
 @app.get("/api/weekly-results/{manager_name}")
 def get_weekly_results(manager_name: str):
@@ -1579,28 +1690,176 @@ def get_dst_stats(team_identifier: str, year: Optional[int] = Query(None)):
 # Ask Madden - Gemini AI Integration
 # ============================================
 
-# Database schema for Gemini context
+# Database schema for Gemini context. Keep this accurate to the actual SQLite
+# schema in data/espn_fantasy.db - Gemini is only as good as what it sees.
 DATABASE_SCHEMA = """
-The database contains fantasy football data for "The KMSFL" league from 2019-2025.
+Database: SQLite. League: "The KMSFL" fantasy football league. Seasons: 2019-2025
+(2025 is the most recent / current year).
 
-Tables:
-1. teams - Season standings
-   Columns: team_name (TEXT), owner (TEXT), rank (INT), wins (INT), losses (INT), ties (INT), points_for (REAL), points_against (REAL), season_year (INT)
+=== TABLES ===
 
-2. matchups - Weekly game results
-   Columns: matchup_id (INT), season_year (INT), week (INT), home_team (TEXT), home_score (REAL), away_team (TEXT), away_score (REAL), bracket_type (TEXT NULL - 'Championship' or 'Consolation' for playoffs), round (TEXT NULL)
+teams
+  Final season-level standings for each team.
+    season_year   INTEGER  -- 2019..2025
+    team_name     TEXT     -- team nickname, can change year to year
+    owner         TEXT     -- manager full name (see OWNERS below)
+    rank          INTEGER  -- final regular-season + playoff rank (1 = champion)
+    wins          INTEGER  -- regular-season wins
+    losses        INTEGER  -- regular-season losses
+    ties          INTEGER
+    points_for    REAL     -- regular-season total points scored
+    points_against REAL
 
-3. draft_picks - Annual draft data
-   Columns: pick_id (INT), season_year (INT), round (INT), pick (INT), overall_pick (INT), team (TEXT), player_name (TEXT), position (TEXT), nfl_team (TEXT)
+matchups
+  One row per weekly game (both regular season and playoffs).
+    season_year   INTEGER
+    week          INTEGER
+    home_team     TEXT     -- joins to teams.team_name on same season_year
+    away_team     TEXT
+    home_score    REAL
+    away_score    REAL
+    bracket_type  TEXT     -- NULL or '' for regular season.
+                           --   Postseason values:
+                           --     'Championship'         = winner's bracket (real playoffs)
+                           --     'Consolation'          = bottom-bracket losers
+                           --     "Winner's Consolation" = teams that lost winner-bracket first round
+                           --     'Toilet Bowl'          = last-place chase
+    round         TEXT     -- e.g. 'Round 1', 'Round 2', 'Round 3',
+                           --   'Championship', '3rd Place', '5th Place', etc.
+    is_two_week_playoff BOOLEAN -- true for 2019 playoff format
+  Important: 2019 playoff games are stored as TWO separate weekly rows per
+  matchup. When counting "playoff games" treat each row as one game.
 
-Owner names in the database:
-- Varun, Pranesh, Adi, Atul, Vinay, Saket, Kush, Rohit, Ved, Mihir, George, Jacob, Sohan, RoVed (joint team)
+matchup_rosters
+  Per-player contribution in a specific game.
+    season_year, week, team_name, player_name, position, nfl_team,
+    points REAL, projected REAL, started BOOLEAN (1 = starter, 0 = bench)
 
-Season years available: 2019, 2020, 2021, 2022, 2023, 2024, 2025 (current)
+draft_picks
+  Annual fantasy draft board.
+    season_year, round INTEGER, pick INTEGER, overall_pick INTEGER,
+    team TEXT, player_name TEXT, position TEXT, nfl_team TEXT
 
-Playoff structure:
-- 2019: 4 teams, 2020+: 6 teams
-- bracket_type = 'Championship' for top playoff bracket, 'Consolation' for consolation
+player_stats
+  Season-aggregated fantasy points for each player.
+    season_year, player_name, position, nfl_team, owned_by TEXT,
+    total_points REAL, average_points REAL
+
+nfl_weekly_stats
+  Raw NFL weekly box-score data. Use only when asked about real NFL stats
+  (passing yards, rushing TDs, etc.). Key columns:
+    season INTEGER, week INTEGER, player_display_name TEXT, position TEXT,
+    opponent_team TEXT, passing_yards, passing_tds, interceptions,
+    rushing_yards, rushing_tds, receptions, targets, receiving_yards,
+    receiving_tds, fantasy_points, fantasy_points_ppr,
+    fg_made, fg_att, pat_made, pat_att.
+  NOTE: season column is named 'season' here (not 'season_year').
+
+=== OWNERS (use these exact strings) ===
+Aditya Mishra, Atul Iyengar, George Gino, Jacob Gino, Kushagra Srivastava,
+Mihir Kondapalli, Pranesh Velmurugan, Rohit Iyer, Saket Gaj, Sohan Shingade,
+VED ANUMALA, Varun Datta, Vinay Subramanian.
+When a user uses a nickname (e.g. "Kush", "Pranesh", "Sohan", "Atul") match it
+to the corresponding full owner string via LIKE '%name%' or exact mapping.
+
+=== PLAYOFF STRUCTURE ===
+- 2019: 4-team playoff bracket
+- 2020+: 6-team playoff bracket
+- Championship count = count of rows where rank = 1
+- Playoff appearances = rank <= 4 in 2019, rank <= 6 in 2020+
+- "Playoff games" or "postseason" = matchups.bracket_type IS NOT NULL AND bracket_type != ''
+- "Real playoff / winner's bracket games" = bracket_type = 'Championship'
+- Championship (title) game only = bracket_type = 'Championship' AND round = 'Championship'
+
+=== COMMON JOIN PATTERNS ===
+- Matchups to owners:
+    FROM matchups m
+    JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
+    JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
+  then filter/group by t1.owner / t2.owner.
+
+- Points a specific owner scored in a matchup:
+    CASE WHEN t1.owner = <owner> THEN m.home_score ELSE m.away_score END
+
+=== SQLITE DIALECT NOTES ===
+- Use || for string concat (not +).
+- Supports window functions (ROW_NUMBER(), RANK() OVER (...)).
+- No TOP; use LIMIT n.
+- Boolean comparison: 1/0 or true/false.
+"""
+
+FEW_SHOT_EXAMPLES = """
+=== EXAMPLES ===
+
+Q: Who has the most championships?
+```sql
+SELECT owner, COUNT(*) AS championships
+FROM teams
+WHERE rank = 1
+GROUP BY owner
+ORDER BY championships DESC;
+```
+
+Q: Average points per game in regular season by owner
+```sql
+SELECT t1.owner,
+       ROUND(AVG(CASE WHEN t1.owner = t1.owner THEN
+           CASE WHEN m.home_team = t1.team_name THEN m.home_score ELSE m.away_score END
+       END), 2) AS avg_ppg,
+       COUNT(*) AS games
+FROM matchups m
+JOIN teams t1 ON (m.home_team = t1.team_name OR m.away_team = t1.team_name)
+             AND m.season_year = t1.season_year
+WHERE (m.bracket_type IS NULL OR m.bracket_type = '')
+GROUP BY t1.owner
+ORDER BY avg_ppg DESC;
+```
+
+Q: Head-to-head record between Kush and Atul
+```sql
+SELECT
+  SUM(CASE
+        WHEN (t1.owner = 'Kushagra Srivastava' AND m.home_score > m.away_score)
+          OR (t2.owner = 'Kushagra Srivastava' AND m.away_score > m.home_score)
+        THEN 1 ELSE 0 END) AS kush_wins,
+  SUM(CASE
+        WHEN (t1.owner = 'Atul Iyengar' AND m.home_score > m.away_score)
+          OR (t2.owner = 'Atul Iyengar' AND m.away_score > m.home_score)
+        THEN 1 ELSE 0 END) AS atul_wins,
+  COUNT(*) AS total_games
+FROM matchups m
+JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
+JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
+WHERE (t1.owner IN ('Kushagra Srivastava','Atul Iyengar')
+       AND t2.owner IN ('Kushagra Srivastava','Atul Iyengar'))
+  AND (m.bracket_type IS NULL OR m.bracket_type = '' OR m.bracket_type = 'Championship');
+```
+
+Q: Highest-scoring single game ever
+```sql
+SELECT season_year, week, home_team, home_score, away_team, away_score,
+       MAX(home_score, away_score) AS top_score
+FROM matchups
+ORDER BY top_score DESC
+LIMIT 10;
+```
+
+Q: First-round draft pick history for Varun
+```sql
+SELECT d.season_year, d.overall_pick, d.player_name, d.position, d.nfl_team
+FROM draft_picks d
+JOIN teams t ON d.team = t.team_name AND d.season_year = t.season_year
+WHERE t.owner = 'Varun Datta' AND d.round = 1
+ORDER BY d.season_year DESC;
+```
+
+Q: Who has scored the most fantasy points for any KMSFL team in a season?
+```sql
+SELECT season_year, player_name, position, owned_by, total_points
+FROM player_stats
+ORDER BY total_points DESC
+LIMIT 20;
+```
 """
 
 class StudioRequest(BaseModel):
@@ -1622,142 +1881,257 @@ def get_gemini_client():
 
 
 def validate_sql(sql: str) -> bool:
-    """Validate that the SQL is safe (SELECT only, no dangerous operations)"""
+    """Validate that the SQL is safe (SELECT / WITH only, no dangerous ops)."""
     sql_upper = sql.upper().strip()
-    
-    # Must start with SELECT (allowing leading whitespace)
-    if not sql_upper.lstrip().startswith('SELECT'):
+
+    # Allow SELECT or CTE (WITH ... SELECT)
+    if not (sql_upper.startswith("SELECT") or sql_upper.startswith("WITH")):
         return False
-    
-    # Block dangerous keywords using word boundaries
-    dangerous_keywords = ['INSERT', 'UPDATE', 'DELETE', 'DROP', 'CREATE', 'ALTER', 'TRUNCATE']
+
+    # Block dangerous keywords using word boundaries.
+    dangerous_keywords = [
+        "INSERT", "UPDATE", "DELETE", "DROP", "CREATE", "ALTER",
+        "TRUNCATE", "ATTACH", "DETACH", "REPLACE", "PRAGMA", "VACUUM",
+    ]
     for keyword in dangerous_keywords:
-        # Use word boundary pattern to avoid false positives
-        pattern = r'\b' + keyword + r'\b'
+        pattern = r"\b" + keyword + r"\b"
         if re.search(pattern, sql_upper):
             return False
-    
+
     return True
 
 
 def extract_sql_from_response(response_text: str) -> Optional[str]:
     """Extract SQL query from Gemini's response"""
     # Try to find SQL in code blocks
-    sql_match = re.search(r'```sql\n(.+?)\n```', response_text, re.DOTALL | re.IGNORECASE)
+    sql_match = re.search(r'```sql\s*\n(.+?)\n```', response_text, re.DOTALL | re.IGNORECASE)
     if sql_match:
-        return sql_match.group(1).strip()
-    
+        return sql_match.group(1).strip().rstrip(";").strip()
+
     # Try plain code blocks
-    code_match = re.search(r'```\n(.+?)\n```', response_text, re.DOTALL)
+    code_match = re.search(r'```\s*\n(.+?)\n```', response_text, re.DOTALL)
     if code_match:
-        return code_match.group(1).strip()
-    
-    # Look for SELECT statement directly
-    select_match = re.search(r'(SELECT.+?)(?:;|$)', response_text, re.DOTALL | re.IGNORECASE)
+        return code_match.group(1).strip().rstrip(";").strip()
+
+    # Look for SELECT or WITH statement directly
+    select_match = re.search(r'\b((?:WITH|SELECT)\b.+?)(?:;|$)', response_text, re.DOTALL | re.IGNORECASE)
     if select_match:
-        return select_match.group(1).strip()
-    
+        return select_match.group(1).strip().rstrip(";").strip()
+
     return None
+
+
+def ensure_row_limit(sql: str, default_limit: int = 200) -> str:
+    """Append LIMIT if the top-level query doesn't have one to prevent huge dumps."""
+    if re.search(r"\blimit\b\s+\d+", sql, re.IGNORECASE):
+        return sql
+    return f"{sql.rstrip().rstrip(';')} LIMIT {default_limit}"
 
 
 @app.post("/api/studio/generate", response_model=StudioResponse)
 async def generate_tidbit(request: StudioRequest):
-    """Generate insights using Gemini AI - Ask Madden feature"""
-    
+    """Generate insights using Gemini AI - Ask Madden feature."""
+
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty")
-    
+
     try:
         client = get_gemini_client()
-        
-        # Construct the prompt
-        prompt = f"""You are a fantasy football data analyst for "The KMSFL" league.
+
+        # SQL generation prompt -- role, schema, rules, examples, then question.
+        sql_prompt = f"""You are "Ask Madden", the in-house data analyst for The
+KMSFL fantasy football league. You translate a manager's question into a
+single safe SQLite query against the schema below, then (separately) narrate
+the result in a John-Madden-style voice.
 
 {DATABASE_SCHEMA}
 
+{FEW_SHOT_EXAMPLES}
+
+=== RULES ===
+1. Output exactly one SQL query wrapped in a ```sql ... ``` fenced block.
+   After the fence you may add at most one short sentence explaining the query
+   in plain English. No other prose before or after.
+2. SELECT (or WITH ... SELECT) only. No INSERT / UPDATE / DELETE / DDL /
+   PRAGMA / ATTACH. No semicolons inside the query.
+3. Always qualify columns with the correct table alias when joining.
+4. Always include LIMIT <= 200 unless the question truly wants all rows.
+5. When counting or averaging points for a specific owner, ALWAYS use the
+   CASE expression pattern shown in the examples. Never assume an owner is
+   always the home team.
+6. Unless the user specifically asks for playoffs / postseason:
+     - Treat "games", "points per game", "record", "wins", "losses", and
+       "head-to-head" as REGULAR SEASON + CHAMPIONSHIP bracket only
+       (filter: m.bracket_type IS NULL OR m.bracket_type = '' OR
+        m.bracket_type = 'Championship').
+     - Consolation and Toilet Bowl games should be excluded from these.
+7. For "best season" / "worst season" questions, prefer points_for, record,
+   and final rank from the teams table.
+8. If the user uses a nickname (Kush, Atul, Pranesh, Ved, etc.), resolve to
+   the closest full owner string in OWNERS. If unsure between two, prefer the
+   common shortening (Kush -> Kushagra Srivastava, Ved -> VED ANUMALA).
+9. Round floats to 2 decimals in SELECTs using ROUND(x, 2) when helpful.
+10. If the question cannot be answered from this schema, respond with a
+    single plain sentence (NO ```sql block) saying what's missing.
+
 User Question: {request.query}
-
-Your task:
-1. Analyze the question and generate a SQL query to answer it
-2. The query should produce a leaderboard or comparison table when appropriate
-3. Return the SQL inside a ```sql code block
-4. After the SQL, provide a brief explanation of what the query does
-
-For leaderboard-style questions (like "who has the most wins" or "average points by season"), format the results grouped by owner or season_year.
-
-If the question asks for seasonal breakdowns, make sure to include season_year in the SELECT and GROUP BY clauses.
-
-Only use SELECT statements. Do not use INSERT, UPDATE, DELETE, or any DDL.
 """
-        
-        # Call Gemini 3 Flash
-        response = client.models.generate_content(
-            model="gemini-3-flash-preview",
-            contents=prompt
-        )
-        response_text = response.text
-        
-        # Extract SQL from response
-        sql_query = extract_sql_from_response(response_text)
-        
-        if not sql_query:
-            return StudioResponse(
-                answer=response_text,
-                data=None,
-                query_type="text_only"
+
+        # --- Call Gemini for SQL ---
+        try:
+            response = client.models.generate_content(
+                model="gemini-3-flash-preview",
+                contents=sql_prompt,
             )
-        
-        # Validate SQL
-        if not validate_sql(sql_query):
+        except Exception as api_err:
             return StudioResponse(
-                answer="I generated a query but it was blocked for safety reasons. Please try rephrasing your question.",
+                answer=(
+                    "I couldn't reach the Gemini API to generate a query. "
+                    f"Details: {api_err}"
+                ),
                 data=None,
                 query_type="error",
-                sql_query=sql_query  # Include for debugging
             )
-        
-        # Execute the SQL
+        response_text = (response.text or "").strip()
+
+        # Extract SQL from response
+        sql_query = extract_sql_from_response(response_text)
+
+        if not sql_query:
+            # Gemini intentionally gave a prose answer.
+            return StudioResponse(
+                answer=response_text
+                or "I wasn't able to generate a query for that question. Try rephrasing it.",
+                data=None,
+                query_type="text_only",
+            )
+
+        # Validate + sanitize SQL
+        if not validate_sql(sql_query):
+            return StudioResponse(
+                answer=(
+                    "I generated a query but it was blocked for safety "
+                    "reasons. Please try rephrasing your question."
+                ),
+                data=None,
+                query_type="error",
+                sql_query=sql_query,
+            )
+
+        sql_query = ensure_row_limit(sql_query)
+
+        # --- Execute the SQL ---
         try:
             with get_db() as conn:
                 cursor = conn.execute(sql_query)
+                column_names = [d[0] for d in cursor.description] if cursor.description else []
                 rows = cursor.fetchall()
                 data = rows_to_dicts(rows)
         except sqlite3.Error as e:
-            return StudioResponse(
-                answer=f"I tried to answer your question but encountered a database error. The AI's interpretation may have been incorrect. Error: {str(e)}",
-                data=None,
-                query_type="error",
-                sql_query=sql_query
-            )
-        
-        # Determine query type based on columns
+            # Retry once: ask Gemini to fix the query given the error.
+            repair_prompt = f"""The previous SQL query produced an error.
+Schema and rules are unchanged.
+
+Previous query:
+```sql
+{sql_query}
+```
+
+SQLite error: {e}
+
+User Question: {request.query}
+
+Return a corrected SQL query only, in a ```sql ... ``` fenced block.
+"""
+            try:
+                repair = client.models.generate_content(
+                    model="gemini-3-flash-preview",
+                    contents=f"{DATABASE_SCHEMA}\n\n{repair_prompt}",
+                )
+                fixed_sql = extract_sql_from_response(repair.text or "")
+                if fixed_sql and validate_sql(fixed_sql):
+                    fixed_sql = ensure_row_limit(fixed_sql)
+                    with get_db() as conn:
+                        cursor = conn.execute(fixed_sql)
+                        column_names = (
+                            [d[0] for d in cursor.description] if cursor.description else []
+                        )
+                        rows = cursor.fetchall()
+                        data = rows_to_dicts(rows)
+                    sql_query = fixed_sql
+                else:
+                    raise e
+            except Exception:
+                return StudioResponse(
+                    answer=(
+                        "I tried to answer your question but the generated "
+                        f"query hit a database error: {e}. Try rephrasing "
+                        "or being more specific (e.g. which season, which owner)."
+                    ),
+                    data=None,
+                    query_type="error",
+                    sql_query=sql_query,
+                )
+
+        # Classify the query shape so the frontend can pick a table layout.
         query_type = "leaderboard"
         if data and "season_year" in data[0]:
             query_type = "seasonal_breakdown"
-        
-        # Generate a natural language summary
-        summary_prompt = f"""Given this data from a fantasy football database query:
-{data[:20]}
+        if not data:
+            query_type = "empty"
 
-Original question: {request.query}
+        # --- Narrative summary ---
+        if not data:
+            answer = (
+                "Nothing came back for that one, coach. The query ran clean, "
+                "it just didn't find any matching rows. Try loosening the "
+                "filter or checking the season/owner names."
+            )
+        else:
+            # Pass up to 30 rows; truncate long strings so we don't blow the context.
+            preview_rows = data[:30]
+            summary_prompt = f"""You are John Madden calling a fantasy football
+broadcast for The KMSFL league. A manager asked a question and the database
+returned the result below.
 
-Provide a brief, engaging 1-2 sentence summary of the findings. Be specific about names and numbers. Use a commentator style - like John Madden would!"""
-        
-        summary_response = client.models.generate_content(
-            model="gemini-3-flash-preview",
-            contents=summary_prompt
-        )
-        answer = summary_response.text
-        
+User question: {request.query}
+
+Columns: {column_names}
+Total rows returned: {len(data)} (showing up to first 30)
+Rows (JSON):
+{preview_rows}
+
+Write a 2-4 sentence answer in Madden's voice:
+- Lead with the direct answer (names, numbers, seasons).
+- Call out 1-2 specific stats or comparisons from the data.
+- Be punchy, opinionated, fun. No emojis. No bullet points.
+- If the data is a leaderboard, name the top 1-2 and optionally the bottom.
+- Don't just restate the question. Don't apologize. Don't mention SQL.
+"""
+            try:
+                summary_response = client.models.generate_content(
+                    model="gemini-3-flash-preview",
+                    contents=summary_prompt,
+                )
+                answer = (summary_response.text or "").strip()
+            except Exception:
+                # If the summary call fails, still return the data.
+                answer = (
+                    f"Pulled {len(data)} row(s) for you. The summary model "
+                    "hiccupped, but the numbers are in the table below."
+                )
+
         return StudioResponse(
             answer=answer,
             data=data,
             query_type=query_type,
-            sql_query=sql_query
+            sql_query=sql_query,
         )
-        
+
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to generate response: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to generate response: {e}")
 
 
 # Run with: uvicorn main:app --reload --port 8000

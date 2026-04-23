@@ -16,7 +16,7 @@
 </script>
 
 <svelte:head>
-    <title>Enter the League | The Elemental League</title>
+    <title>Enter the League</title>
     <meta name="robots" content="noindex, nofollow" />
 </svelte:head>
 

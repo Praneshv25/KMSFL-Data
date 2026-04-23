@@ -13,7 +13,7 @@
 </script>
 
 <svelte:head>
-    <title>Tidbits | The Elemental League</title>
+    <title>Tidbits</title>
 </svelte:head>
 
 <div class="container mx-auto px-6 pt-6">

@@ -31,7 +31,7 @@
 </script>
 
 <svelte:head>
-    <title>Commissioner's Corner | The Elemental League</title>
+    <title>Commissioner's Corner</title>
 </svelte:head>
 
 <div class="container mx-auto px-6 pt-6 max-w-4xl">

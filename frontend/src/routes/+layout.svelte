@@ -11,7 +11,7 @@
 </script>
 
 <svelte:head>
-  <title>The Elemental League</title>
+  <title>KMSFL Almanac</title>
   <meta name="description" content="Fantasy Football History - Fire vs Water" />
 </svelte:head>
 

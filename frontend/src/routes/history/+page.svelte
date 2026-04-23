@@ -276,7 +276,7 @@
 </script>
 
 <svelte:head>
-    <title>History Hub | The Elemental League</title>
+    <title>History Hub</title>
     <meta
         name="description"
         content="The archives - Standings, matchups, and drafts from every season"
@@ -597,8 +597,8 @@
                                                 ? 'text-green-400'
                                                 : 'text-white/60'}"
                                         >
-                                            {matchup.home_score?.toFixed(1) ||
-                                                "0.0"}
+                                            {matchup.home_score?.toFixed(2) ||
+                                                "0.00"}
                                         </div>
                                     </div>
 
@@ -627,8 +627,8 @@
                                                 ? 'text-green-400'
                                                 : 'text-white/60'}"
                                         >
-                                            {matchup.away_score?.toFixed(1) ||
-                                                "0.0"}
+                                            {matchup.away_score?.toFixed(2) ||
+                                                "0.00"}
                                         </div>
                                     </div>
                                 </button>
@@ -926,11 +926,9 @@
 
                     <div class="overflow-x-auto max-h-[600px] overflow-y-auto">
                         <table class="w-full">
-                            <thead
-                                class="sticky top-0 bg-gray-900/90 backdrop-blur-sm"
-                            >
+                            <thead class="draft-thead">
                                 <tr
-                                    class="text-white/60 text-sm border-b border-white/10"
+                                    class="text-amber-200/80 text-sm border-b border-amber-500/30"
                                 >
                                     <th class="text-left py-3 px-4">Pick</th>
                                     <th class="text-left py-3 px-4">Team</th>
@@ -1878,46 +1876,71 @@
         color: rgba(255, 255, 255, 0.8);
     }
 
-    /* Legacy-style Player Modal - Dark Glassmorphism */
+    /* Water-themed Player Modal - Glassy */
     .player-modal-overlay {
         position: fixed;
         top: 0;
         left: 0;
         right: 0;
         bottom: 0;
-        background: rgba(0, 0, 0, 0.9);
-        backdrop-filter: blur(12px);
+        background: rgba(4, 12, 28, 0.45);
+        backdrop-filter: blur(16px) saturate(140%);
+        -webkit-backdrop-filter: blur(16px) saturate(140%);
         z-index: 200;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 1rem;
+        display: grid;
+        place-items: center;
+        padding: 1rem 1rem 7rem 1rem;
+        overflow-y: auto;
     }
 
     .player-modal {
+        position: relative;
         background: linear-gradient(
-            135deg,
-            rgba(20, 20, 35, 0.98),
-            rgba(30, 30, 50, 0.98)
+            180deg,
+            rgba(30, 64, 110, 0.35) 0%,
+            rgba(12, 28, 56, 0.5) 100%
         );
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 1.5rem;
+        border: 1px solid rgba(125, 211, 252, 0.25); /* sky-300/25 */
+        border-radius: 1.25rem;
         width: 100%;
         max-width: 900px;
-        max-height: 90vh;
+        max-height: calc(100vh - 8rem);
         overflow: hidden;
-        box-shadow: 0 25px 50px rgba(0, 0, 0, 0.5);
+        box-shadow:
+            0 25px 50px -12px rgba(0, 0, 0, 0.6),
+            0 0 60px rgba(56, 189, 248, 0.2),
+            inset 0 1px 0 rgba(255, 255, 255, 0.12),
+            inset 0 0 40px rgba(56, 189, 248, 0.05);
+        backdrop-filter: blur(40px) saturate(170%);
+        -webkit-backdrop-filter: blur(40px) saturate(170%);
         display: flex;
         flex-direction: column;
+    }
+
+    .player-modal::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: 1px;
+        background: linear-gradient(
+            to right,
+            transparent,
+            rgb(125, 211, 252),
+            transparent
+        );
+        opacity: 0.7;
+        pointer-events: none;
     }
 
     .player-header {
         background: linear-gradient(
             135deg,
-            rgba(30, 41, 59, 0.95) 0%,
-            rgba(51, 65, 85, 0.95) 100%
+            rgba(56, 189, 248, 0.08) 0%,
+            rgba(125, 211, 252, 0.05) 100%
         );
-        border-bottom: 1px solid rgba(96, 165, 250, 0.2);
+        border-bottom: 1px solid rgba(56, 189, 248, 0.18);
         padding: 1.5rem;
         display: flex;
         align-items: center;
@@ -1929,18 +1952,21 @@
         height: 60px;
         border-radius: 50%;
         object-fit: cover;
-        border: 3px solid rgba(255, 255, 255, 0.3);
+        border: 2px solid rgba(56, 189, 248, 0.5); /* sky-400/50 */
     }
 
     .player-photo-placeholder {
         width: 60px;
         height: 60px;
         border-radius: 50%;
-        background: rgba(255, 255, 255, 0.2);
+        background: rgba(56, 189, 248, 0.2);
+        border: 2px solid rgba(56, 189, 248, 0.4);
         display: flex;
         align-items: center;
         justify-content: center;
         font-size: 1.5rem;
+        color: rgb(186, 230, 253); /* sky-200 */
+        font-weight: bold;
     }
 
     .player-info {
@@ -1978,8 +2004,8 @@
 
     .player-tabs {
         display: flex;
-        background: rgba(0, 0, 0, 0.3);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(56, 189, 248, 0.05);
+        border-bottom: 1px solid rgba(56, 189, 248, 0.15);
     }
 
     .player-tab {
@@ -1996,14 +2022,14 @@
     }
 
     .player-tab:hover {
-        color: rgba(255, 255, 255, 0.8);
-        background: rgba(255, 255, 255, 0.05);
+        color: rgb(186, 230, 253); /* sky-200 */
+        background: rgba(56, 189, 248, 0.08);
     }
 
     .player-tab.active {
-        color: #60a5fa;
-        border-bottom-color: #60a5fa;
-        background: rgba(255, 255, 255, 0.05);
+        color: rgb(125, 211, 252); /* sky-300 */
+        border-bottom-color: rgb(56, 189, 248); /* sky-400 */
+        background: rgba(56, 189, 248, 0.1);
     }
 
     .player-content {
@@ -2020,8 +2046,8 @@
     }
 
     .season-summary {
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(56, 189, 248, 0.08);
+        border: 1px solid rgba(56, 189, 248, 0.2);
         border-radius: 1rem;
         padding: 1.25rem;
         display: flex;
@@ -2038,7 +2064,7 @@
     .summary-value {
         font-size: 1.75rem;
         font-weight: bold;
-        color: #60a5fa;
+        color: rgb(125, 211, 252); /* sky-300 */
     }
 
     .summary-label {
@@ -2054,8 +2080,8 @@
 
     .stats-table-container {
         overflow-x: auto;
-        background: rgba(0, 0, 0, 0.2);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(56, 189, 248, 0.15);
         border-radius: 0.75rem;
     }
 
@@ -2066,15 +2092,15 @@
     }
 
     .stats-table thead {
-        background: rgba(255, 255, 255, 0.05);
+        background: rgba(56, 189, 248, 0.08);
     }
 
     .stats-table th {
         padding: 0.75rem 0.5rem;
         text-align: left;
         font-weight: 600;
-        color: rgba(255, 255, 255, 0.7);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        color: rgb(186, 230, 253); /* sky-200 */
+        border-bottom: 1px solid rgba(56, 189, 248, 0.18);
         font-size: 0.8rem;
     }
 
@@ -2085,7 +2111,7 @@
     }
 
     .stats-table tbody tr:hover {
-        background: rgba(255, 255, 255, 0.05);
+        background: rgba(56, 189, 248, 0.08);
     }
 
     .stats-table .fant-pts {
@@ -2120,5 +2146,22 @@
         color: rgba(255, 255, 255, 0.8);
         margin-bottom: 1rem;
         font-size: 1rem;
+    }
+
+    /* Glassy draft board sticky header */
+    .draft-thead {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: linear-gradient(
+            180deg,
+            rgba(255, 180, 80, 0.08) 0%,
+            rgba(120, 60, 20, 0.18) 100%
+        );
+        backdrop-filter: blur(22px) saturate(170%);
+        -webkit-backdrop-filter: blur(22px) saturate(170%);
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.08),
+            0 1px 0 rgba(251, 146, 60, 0.2);
     }
 </style>

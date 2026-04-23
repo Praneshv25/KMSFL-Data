@@ -33,7 +33,7 @@
 </script>
 
 <svelte:head>
-    <title>Record Book | The Elemental League</title>
+    <title>Record Book</title>
 </svelte:head>
 
 <div class="container mx-auto px-3 md:px-6 pt-6">
