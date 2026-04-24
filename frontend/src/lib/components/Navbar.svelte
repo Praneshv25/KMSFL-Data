@@ -8,7 +8,7 @@
     { href: "/history", label: "History", icon: "📜" },
     { href: "/records", label: "Records", icon: "📊" },
     { href: "/managers", label: "Managers", icon: "👥" },
-    { href: "/tidbits", label: "Tidbits", icon: "💡" },
+    // { href: "/tidbits", label: "Tidbits", icon: "💡" },
     //{ href: "/commissioner", label: "Commish", icon: "👑" },
     { href: "/studio", label: "Madden", icon: "✨" },
   ];

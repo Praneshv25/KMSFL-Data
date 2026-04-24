@@ -137,7 +137,7 @@
             </GlassCard>
         </a>
 
-        <a href="/tidbits" class="block group">
+        <!-- <a href="/tidbits" class="block group">
             <GlassCard variant="mythic" class="h-full">
                 <div class="flex items-center gap-4 mb-4">
                     <span class="text-4xl">💡</span>
@@ -152,7 +152,7 @@
                    Luckiest managers, unluckiest managers, and more.
                 </p>
             </GlassCard>
-        </a>
+        </a> -->
 
         <a href="/studio" class="block group">
             <GlassCard variant="mythic" class="h-full">

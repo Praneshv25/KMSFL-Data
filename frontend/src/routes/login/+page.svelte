@@ -27,7 +27,7 @@
                 class="text-5xl md:text-6xl"
                 style="font-family: 'Luckiest Guy', cursive;"
             >
-                <span class="text-gradient-gold">The Elemental League</span>
+                <span class="text-gradient-gold">The KMSFL Almanac</span>
             </h1>
             <p class="text-white/50 mt-3 text-sm tracking-wide uppercase">
                 Members only
