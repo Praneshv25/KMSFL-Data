@@ -1929,8 +1929,16 @@ def ensure_row_limit(sql: str, default_limit: int = 200) -> str:
 
 
 @app.post("/api/studio/generate", response_model=StudioResponse)
-async def generate_tidbit(request: StudioRequest):
-    """Generate insights using Gemini AI - Ask Madden feature."""
+def generate_tidbit(request: StudioRequest):
+    """Generate insights using Gemini AI - Ask Madden feature.
+
+    Declared as a plain ``def`` (not ``async def``) on purpose: the Gemini
+    SDK call is synchronous and takes 5-15s. If this handler were
+    ``async def``, that blocking call would freeze the asyncio event loop
+    and stall every other ``async def`` endpoint on the same instance.
+    FastAPI routes sync handlers to its threadpool so the event loop stays
+    free for other requests while Gemini is thinking.
+    """
 
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty")
