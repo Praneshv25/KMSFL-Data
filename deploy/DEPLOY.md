@@ -168,24 +168,63 @@ service, `ff-llm`. Default model: Qwen3.5 4B (Apache 2.0), 4-bit GGUF, 2.7 GB.
 How it stays inside the free tier:
 
 - **CPU and memory.** Cloud Run's free tier is 180,000 vCPU-seconds and
-  360,000 GiB-seconds a month, shared by everything on the billing account.
-  `ff-llm` runs 4 vCPU / 8 GiB, so that is about 45,000 seconds (12.5 hours)
-  of model time a month. It bills only while a question is being answered or
-  the instance is starting, and scales to zero otherwise.
-- **Usage guard.** The backend adds every second it waits on `ff-llm` to
-  `ask-madden-usage.json` in the bucket. Past `LLM_MONTHLY_BUDGET_SECONDS`
-  (default 36,000, which is 80% of the free tier) Ask Madden answers "out of
-  airtime" without calling the model until the next month. Change it with
-  `LLM_MONTHLY_BUDGET_SECONDS=... ./deploy/deploy.sh backend`.
-- **`--max-instances 1`.** Even if the guard were bypassed, only one
-  instance can ever run.
+  360,000 GiB-seconds a month, shared by **every project on the billing
+  account**. While a question is being answered, three instances bill at
+  once: `ff-llm` (4 vCPU / 8 GiB) plus the backend and frontend waiting on
+  it (1 vCPU each). That is 6 vCPU-seconds per second, so the free tier
+  covers 30,000 seconds (about 8 hours) of answering a month. Nothing bills
+  between questions: all three scale to zero.
+- **Usage guard.** The backend adds every second it waits on `ff-llm`
+  (cold starts included) to `ask-madden-usage.json` in the bucket. Past
+  `LLM_MONTHLY_BUDGET_SECONDS` (default 18,000, which is 60% of the free
+  tier) Ask Madden answers "out of airtime" without calling the model until
+  the next month. Change it with
+  `LLM_MONTHLY_BUDGET_SECONDS=... ./deploy/deploy.sh backend`, and lower it
+  if the billing account runs other Cloud Run services.
+- **The guard fails closed.** On Cloud Run, if the guard isn't configured or
+  the usage file can't be read or written, Ask Madden refuses to call the
+  model instead of running unmetered.
+- **One instance, request-based billing.** `ff-llm` is deployed with
+  `--max-instances 1 --min-instances 0 --cpu-throttling`, so at most one
+  instance exists and it only bills during a request or startup.
+- **Bounded work per question.** Each question has a 240 s deadline, capped
+  output length, and a 10 s limit on the SQL it runs.
 - **Storage.** The model sits in Cloud Storage (5 GB free in `us-central1`,
-  `us-east1`, `us-west1`), not in the container image, because Artifact
-  Registry only stores 0.5 GB for free.
+  `us-east1`, `us-west1`), not in the container image. `deploy.sh model`
+  refuses other regions and files over 4.5 GB.
 
-Google has no hard spending cap. If you want a guarantee that nothing can
-ever be charged, add a [budget that disables billing](https://cloud.google.com/billing/docs/how-to/disable-billing-with-notifications)
-on the project. That takes the whole site offline when it trips.
+What the guard does not cover:
+
+- **Artifact Registry** stores 0.5 GB free, then $0.10 per GB a month. The
+  `ff-llm` image is about 0.3 GB, and every redeploy of any service leaves
+  the previous image behind. Add a cleanup policy so old images don't pile
+  up (this removes the ability to roll back to an old revision's image):
+
+  ```bash
+  cat > /tmp/ar-cleanup.json <<'EOF'
+  [{"name": "delete-untagged", "action": {"type": "Delete"},
+    "condition": {"tagState": "untagged"}}]
+  EOF
+  gcloud artifacts repositories set-cleanup-policies "$REPO" \
+      --project "$PROJECT_ID" --location "$REGION" \
+      --policy /tmp/ar-cleanup.json --no-dry-run
+  ```
+
+  With three current images the repo sits near the 0.5 GB line, so expect
+  it to be free or a cent or two a month.
+- **Traffic to the public frontend** (the login page) bills like any Cloud
+  Run service and is only bounded by `--max-instances 3`. This is unchanged
+  from before.
+
+Google has no hard spending cap, so the backstop belongs on the billing
+account:
+
+1. Create a [budget](https://cloud.google.com/billing/docs/how-to/budgets)
+   of $1 on the project with email alerts, so any charge at all is noticed.
+2. For a guarantee that nothing can ever be charged, make that budget
+   [disable billing](https://cloud.google.com/billing/docs/how-to/disable-billing-with-notifications)
+   when it trips. That takes the whole site offline until billing is
+   re-enabled.
 
 What to expect: a CPU model is slower than a hosted API. An answer takes
 tens of seconds, and the first question after ~15 idle minutes also waits

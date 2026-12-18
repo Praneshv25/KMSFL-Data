@@ -1723,10 +1723,16 @@ SUMMARY_SLOT = 1
 # Free-tier guard. Every second the backend spends waiting on the LLM is added
 # to a small JSON file (on Cloud Run: a Cloud Storage mount, so it survives
 # scale-to-zero). Once the month's total passes the budget, Ask Madden stops
-# calling the model until the next month. 0 disables the guard.
+# calling the model until the next month.
+#
+# The guard fails closed: on Cloud Run it must be configured, and if the meter
+# can't be read or written Ask Madden stops rather than run unmetered. Off
+# Cloud Run (local dev) it is optional.
 LLM_USAGE_FILE = os.getenv("LLM_USAGE_FILE", "")
 LLM_MONTHLY_BUDGET_SECONDS = float(os.getenv("LLM_MONTHLY_BUDGET_SECONDS", "0"))
+ON_CLOUD_RUN = bool(os.getenv("K_SERVICE"))  # set by Cloud Run on every service
 _usage_lock = threading.Lock()
+_usage_write_failed = False
 
 
 class LLMUnavailable(Exception):
@@ -1754,7 +1760,13 @@ def _usage_seconds() -> float:
 
 def check_llm_budget() -> None:
     if not (LLM_USAGE_FILE and LLM_MONTHLY_BUDGET_SECONDS > 0):
+        if ON_CLOUD_RUN:
+            raise LLMBudgetExhausted(
+                "LLM_USAGE_FILE / LLM_MONTHLY_BUDGET_SECONDS are not set"
+            )
         return
+    if _usage_write_failed:
+        raise LLMBudgetExhausted("usage file could not be written")
     try:
         used = _usage_seconds()
     except Exception as e:
@@ -1765,6 +1777,7 @@ def check_llm_budget() -> None:
 
 
 def record_llm_usage(seconds: float) -> None:
+    global _usage_write_failed
     if not LLM_USAGE_FILE:
         return
     with _usage_lock:
@@ -1774,7 +1787,9 @@ def record_llm_usage(seconds: float) -> None:
                 json.dumps({"month": _usage_month(), "seconds": round(total, 1)})
             )
         except Exception as e:
-            print(f"WARNING: could not record LLM usage: {e}")
+            # Unmetered usage could run past the free tier: stop until fixed.
+            _usage_write_failed = True
+            print(f"ERROR: could not record LLM usage, Ask Madden disabled: {e}")
 
 
 _id_token: dict = {"value": "", "expires": 0.0}
