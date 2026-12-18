@@ -1,0 +1,15 @@
+# Cloud Build config for the Ask Madden model server (llama.cpp).
+# Invoked by deploy/deploy.sh:
+#   gcloud builds submit --config deploy/cloudbuild.llm.yaml \
+#       --substitutions _IMAGE=<image-tag> .
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "llm/Dockerfile", "-t", "${_IMAGE}", "llm"]
+  - name: gcr.io/cloud-builders/docker
+    args: ["push", "${_IMAGE}"]
+
+images:
+  - "${_IMAGE}"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

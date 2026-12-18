@@ -10,9 +10,15 @@ import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
 from pydantic import BaseModel
+import json
 import os
 import re
-from google import genai
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -1687,180 +1693,386 @@ def get_dst_stats(team_identifier: str, year: Optional[int] = Query(None)):
         }
 
 # ============================================
-# Ask Madden - Gemini AI Integration
+# Ask Madden - self-hosted LLM integration
 # ============================================
+#
+# Ask Madden talks to any OpenAI-compatible chat endpoint. In production that
+# is the private `ff-llm` Cloud Run service (llama.cpp serving an open-weights
+# model, see llm/Dockerfile). Locally it can be llama-server or Ollama.
+#
+#   LLM_BASE_URL   base URL of the endpoint, without /v1 (default localhost:8080)
+#   LLM_AUDIENCE   set on Cloud Run: the ff-llm URL, used to mint an ID token
+#   LLM_API_KEY    optional bearer token for a non-Cloud-Run endpoint
+#   LLM_MODEL      model name sent in the request (llama.cpp ignores it)
+#   LLM_USAGE_FILE / LLM_MONTHLY_BUDGET_SECONDS   monthly free-tier guard
 
-# Database schema for Gemini context. Keep this accurate to the actual SQLite
-# schema in data/espn_fantasy.db - Gemini is only as good as what it sees.
-DATABASE_SCHEMA = """
-Database: SQLite. League: "The KMSFL" fantasy football league. Seasons: 2019-2025
-(2025 is the most recent / current year).
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:8080").rstrip("/")
+LLM_AUDIENCE = os.getenv("LLM_AUDIENCE", "")
+LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+LLM_MODEL = os.getenv("LLM_MODEL", "local")
+
+# Wall-clock budget for one Ask Madden question, kept under the 300 s Cloud Run
+# request timeout on every hop (browser -> frontend -> backend -> ff-llm).
+ASK_DEADLINE_SECONDS = 240
+
+# llama.cpp keeps one prompt cache per slot. The SQL prompt and the summary
+# prompt each get their own slot so they don't evict each other's cached prefix.
+SQL_SLOT = 0
+SUMMARY_SLOT = 1
+
+# Free-tier guard. Every second the backend spends waiting on the LLM is added
+# to a small JSON file (on Cloud Run: a Cloud Storage mount, so it survives
+# scale-to-zero). Once the month's total passes the budget, Ask Madden stops
+# calling the model until the next month. 0 disables the guard.
+LLM_USAGE_FILE = os.getenv("LLM_USAGE_FILE", "")
+LLM_MONTHLY_BUDGET_SECONDS = float(os.getenv("LLM_MONTHLY_BUDGET_SECONDS", "0"))
+_usage_lock = threading.Lock()
+
+
+class LLMUnavailable(Exception):
+    """The LLM endpoint could not produce an answer in time."""
+
+
+class LLMBudgetExhausted(Exception):
+    """This month's free-tier budget for the LLM is used up."""
+
+
+def _usage_month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def _usage_seconds() -> float:
+    """Seconds of LLM time recorded for the current month."""
+    try:
+        record = json.loads(Path(LLM_USAGE_FILE).read_text())
+    except FileNotFoundError:
+        return 0.0
+    if record.get("month") != _usage_month():
+        return 0.0
+    return float(record.get("seconds", 0))
+
+
+def check_llm_budget() -> None:
+    if not (LLM_USAGE_FILE and LLM_MONTHLY_BUDGET_SECONDS > 0):
+        return
+    try:
+        used = _usage_seconds()
+    except Exception as e:
+        # If the meter can't be read we can't promise to stay free, so stop.
+        raise LLMBudgetExhausted(f"usage file unreadable: {e}")
+    if used >= LLM_MONTHLY_BUDGET_SECONDS:
+        raise LLMBudgetExhausted(f"{used:.0f}s used of {LLM_MONTHLY_BUDGET_SECONDS:.0f}s")
+
+
+def record_llm_usage(seconds: float) -> None:
+    if not LLM_USAGE_FILE:
+        return
+    with _usage_lock:
+        try:
+            total = _usage_seconds() + seconds
+            Path(LLM_USAGE_FILE).write_text(
+                json.dumps({"month": _usage_month(), "seconds": round(total, 1)})
+            )
+        except Exception as e:
+            print(f"WARNING: could not record LLM usage: {e}")
+
+
+_id_token: dict = {"value": "", "expires": 0.0}
+
+
+def _llm_auth_header() -> dict:
+    """Bearer header for the LLM endpoint.
+
+    On Cloud Run, ff-llm is private: fetch a Google-signed ID token for it from
+    the metadata server (valid 1 h, cached for 45 min).
+    """
+    if LLM_API_KEY:
+        return {"Authorization": f"Bearer {LLM_API_KEY}"}
+    if not LLM_AUDIENCE:
+        return {}
+    if time.monotonic() >= _id_token["expires"]:
+        req = urllib.request.Request(
+            "http://metadata.google.internal/computeMetadata/v1/instance/"
+            "service-accounts/default/identity?audience="
+            + urllib.parse.quote(LLM_AUDIENCE, safe=""),
+            headers={"Metadata-Flavor": "Google"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            _id_token["value"] = resp.read().decode()
+        _id_token["expires"] = time.monotonic() + 45 * 60
+    return {"Authorization": f"Bearer {_id_token['value']}"}
+
+
+def llm_chat(
+    messages: List[dict],
+    *,
+    temperature: float,
+    max_tokens: int,
+    deadline: float,
+    slot: int,
+) -> str:
+    """One chat completion. Retries while the model server is still starting."""
+    check_llm_budget()
+    body = json.dumps({
+        "model": LLM_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "stream": False,
+        # llama.cpp extras; other OpenAI-compatible servers ignore them.
+        "cache_prompt": True,
+        "id_slot": slot,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }).encode()
+
+    started = time.monotonic()
+    last_error = "no attempt made"
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 1:
+                raise LLMUnavailable(f"timed out ({last_error})")
+            try:
+                req = urllib.request.Request(
+                    f"{LLM_BASE_URL}/v1/chat/completions",
+                    data=body,
+                    headers={"Content-Type": "application/json", **_llm_auth_header()},
+                )
+                with urllib.request.urlopen(req, timeout=remaining) as resp:
+                    payload = json.loads(resp.read())
+                text = payload["choices"][0]["message"].get("content") or ""
+                # Drop any reasoning block a thinking model emits inline.
+                return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+            except urllib.error.HTTPError as e:
+                last_error = f"HTTP {e.code}"
+                # 503 = model still loading, 429 = the single instance is busy.
+                if e.code not in (429, 503):
+                    detail = e.read().decode(errors="replace")[:200]
+                    raise LLMUnavailable(f"HTTP {e.code}: {detail}")
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                last_error = str(e)
+            time.sleep(min(3, max(0, deadline - time.monotonic())))
+    finally:
+        record_llm_usage(time.monotonic() - started)
+
+
+# Views that pre-digest the raw tables so the model never has to work out
+# home/away sides or join through team names. They are TEMP views created on
+# the Ask Madden connection only, so the database file itself is untouched.
+ASK_MADDEN_VIEWS = """
+CREATE TEMP VIEW owner_seasons AS
+SELECT season_year, owner, team_name, rank AS final_rank,
+       wins, losses, ties, points_for, points_against,
+       CASE WHEN rank <= (CASE WHEN season_year = 2019 THEN 4 ELSE 6 END)
+            THEN 1 ELSE 0 END AS made_playoffs,
+       CASE WHEN rank = 1 THEN 1 ELSE 0 END AS champion
+FROM teams;
+
+CREATE TEMP VIEW _games AS
+SELECT m.*,
+       CASE WHEN COALESCE(m.bracket_type, '') = 'Championship' THEN 'playoff'
+            WHEN COALESCE(m.bracket_type, '') != '' THEN 'consolation'
+            -- A few postseason games were scraped without a bracket label.
+            WHEN EXISTS (SELECT 1 FROM matchups p
+                         WHERE p.season_year = m.season_year AND p.week = m.week
+                           AND COALESCE(p.bracket_type, '') != '') THEN 'consolation'
+            ELSE 'regular' END AS game_type
+FROM matchups m;
+
+CREATE TEMP VIEW owner_games AS
+SELECT g.season_year, g.week, t.owner, t.team_name,
+       o.owner AS opponent, o.team_name AS opponent_team,
+       g.home_score AS points_for, g.away_score AS points_against,
+       CASE WHEN g.home_score > g.away_score THEN 'W'
+            WHEN g.home_score < g.away_score THEN 'L' ELSE 'T' END AS result,
+       g.game_type, NULLIF(g.round, '') AS playoff_round
+FROM _games g
+JOIN teams t ON t.team_name = g.home_team AND t.season_year = g.season_year
+JOIN teams o ON o.team_name = g.away_team AND o.season_year = g.season_year
+UNION ALL
+SELECT g.season_year, g.week, t.owner, t.team_name,
+       o.owner, o.team_name,
+       g.away_score, g.home_score,
+       CASE WHEN g.away_score > g.home_score THEN 'W'
+            WHEN g.away_score < g.home_score THEN 'L' ELSE 'T' END,
+       g.game_type, NULLIF(g.round, '')
+FROM _games g
+JOIN teams t ON t.team_name = g.away_team AND t.season_year = g.season_year
+JOIN teams o ON o.team_name = g.home_team AND o.season_year = g.season_year;
+
+CREATE TEMP VIEW roster_points AS
+SELECT r.season_year, r.week, t.owner, r.team_name, r.player_name, r.position,
+       r.nfl_team, r.points, r.projected, r.started
+FROM matchup_rosters r
+JOIN teams t ON t.team_name = r.team_name AND t.season_year = r.season_year;
+
+CREATE TEMP VIEW draft_board AS
+SELECT d.season_year, d.round, d.pick, d.overall_pick, t.owner,
+       d.team AS team_name, d.player_name, d.position, d.nfl_team
+FROM draft_picks d
+LEFT JOIN teams t ON t.team_name = d.team AND t.season_year = d.season_year;
+"""
+
+SQL_TIMEOUT_SECONDS = 10
+
+
+@contextmanager
+def get_ask_madden_db():
+    """Read-only connection with the Ask Madden views and a query time limit."""
+    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript(ASK_MADDEN_VIEWS)
+        stop_at = time.monotonic() + SQL_TIMEOUT_SECONDS
+        conn.set_progress_handler(lambda: time.monotonic() > stop_at, 10000)
+        yield conn
+    finally:
+        conn.close()
+
+
+# Everything the model sees about the database. Keep this accurate to the
+# views above and to data/espn_fantasy.db: the model is only as good as this.
+# It is sent as the system prompt, byte-identical on every question, so
+# llama.cpp can reuse its cached evaluation instead of re-reading it each time.
+SQL_SYSTEM_PROMPT = """You are the SQL analyst for the KMSFL fantasy football league (seasons 2019-2025; 2025 is the most recent). Turn the manager's question into ONE SQLite SELECT query.
 
 === TABLES ===
 
-teams
-  Final season-level standings for each team.
-    season_year   INTEGER  -- 2019..2025
-    team_name     TEXT     -- team nickname, can change year to year
-    owner         TEXT     -- manager full name (see OWNERS below)
-    rank          INTEGER  -- final regular-season + playoff rank (1 = champion)
-    wins          INTEGER  -- regular-season wins
-    losses        INTEGER  -- regular-season losses
-    ties          INTEGER
-    points_for    REAL     -- regular-season total points scored
-    points_against REAL
+owner_seasons: one row per manager per season (final standings)
+  season_year INT, owner TEXT, team_name TEXT,
+  final_rank INT          -- 1 = league champion
+  wins INT, losses INT, ties INT              -- regular season only
+  points_for REAL, points_against REAL        -- regular-season totals
+  made_playoffs INT (1/0), champion INT (1/0)
 
-matchups
-  One row per weekly game (both regular season and playoffs).
-    season_year   INTEGER
-    week          INTEGER
-    home_team     TEXT     -- joins to teams.team_name on same season_year
-    away_team     TEXT
-    home_score    REAL
-    away_score    REAL
-    bracket_type  TEXT     -- NULL or '' for regular season.
-                           --   Postseason values:
-                           --     'Championship'         = winner's bracket (real playoffs)
-                           --     'Consolation'          = bottom-bracket losers
-                           --     "Winner's Consolation" = teams that lost winner-bracket first round
-                           --     'Toilet Bowl'          = last-place chase
-    round         TEXT     -- e.g. 'Round 1', 'Round 2', 'Round 3',
-                           --   'Championship', '3rd Place', '5th Place', etc.
-    is_two_week_playoff BOOLEAN -- true for 2019 playoff format
-  Important: 2019 playoff games are stored as TWO separate weekly rows per
-  matchup. When counting "playoff games" treat each row as one game.
+owner_games: one row per manager per weekly game
+  season_year INT, week INT,
+  owner TEXT, team_name TEXT                  -- the manager this row is about
+  opponent TEXT, opponent_team TEXT           -- the other manager
+  points_for REAL, points_against REAL
+  result TEXT             -- 'W', 'L' or 'T' for owner
+  game_type TEXT          -- 'regular', 'playoff' (championship bracket) or 'consolation' (games that don't count)
+  playoff_round TEXT      -- NULL in regular season; 'Round 1', 'Round 2', 'Championship' (the title game), '3rd Place', ...
+  Every game appears twice, once for each manager. To list each game only once, add: owner < opponent
 
-matchup_rosters
-  Per-player contribution in a specific game.
-    season_year, week, team_name, player_name, position, nfl_team,
-    points REAL, projected REAL, started BOOLEAN (1 = starter, 0 = bench)
+roster_points: one row per player per manager per weekly game
+  season_year INT, week INT, owner TEXT, team_name TEXT, player_name TEXT,
+  position TEXT, nfl_team TEXT, points REAL, projected REAL,
+  started INT             -- 1 = starter, 0 = bench
 
-draft_picks
-  Annual fantasy draft board.
-    season_year, round INTEGER, pick INTEGER, overall_pick INTEGER,
-    team TEXT, player_name TEXT, position TEXT, nfl_team TEXT
+draft_board: one row per draft pick
+  season_year INT, round INT, pick INT, overall_pick INT, owner TEXT,
+  team_name TEXT, player_name TEXT, position TEXT, nfl_team TEXT
 
-player_stats
-  Season-aggregated fantasy points for each player.
-    season_year, player_name, position, nfl_team, owned_by TEXT,
-    total_points REAL, average_points REAL
+nfl_weekly_stats: real NFL box scores. Use only for real NFL stats.
+  season INT (not season_year), week INT, player_display_name TEXT, position TEXT,
+  opponent_team TEXT, passing_yards, passing_tds, interceptions, rushing_yards,
+  rushing_tds, receptions, targets, receiving_yards, receiving_tds,
+  fantasy_points, fantasy_points_ppr, fg_made, fg_att, pat_made, pat_att
 
-nfl_weekly_stats
-  Raw NFL weekly box-score data. Use only when asked about real NFL stats
-  (passing yards, rushing TDs, etc.). Key columns:
-    season INTEGER, week INTEGER, player_display_name TEXT, position TEXT,
-    opponent_team TEXT, passing_yards, passing_tds, interceptions,
-    rushing_yards, rushing_tds, receptions, targets, receiving_yards,
-    receiving_tds, fantasy_points, fantasy_points_ppr,
-    fg_made, fg_att, pat_made, pat_att.
-  NOTE: season column is named 'season' here (not 'season_year').
-
-=== OWNERS (use these exact strings) ===
+=== MANAGERS (owner / opponent use these exact strings) ===
 Aditya Mishra, Atul Iyengar, George Gino, Jacob Gino, Kushagra Srivastava,
 Mihir Kondapalli, Pranesh Velmurugan, Rohit Iyer, Saket Gaj, Sohan Shingade,
-VED ANUMALA, Varun Datta, Vinay Subramanian.
-When a user uses a nickname (e.g. "Kush", "Pranesh", "Sohan", "Atul") match it
-to the corresponding full owner string via LIKE '%name%' or exact mapping.
+VED ANUMALA, Varun Datta, Vinay Subramanian
+Nicknames: Kush = Kushagra Srivastava, Ved = VED ANUMALA; otherwise match the first name.
 
-=== PLAYOFF STRUCTURE ===
-- 2019: 4-team playoff bracket
-- 2020+: 6-team playoff bracket
-- Championship count = count of rows where rank = 1
-- Playoff appearances = rank <= 4 in 2019, rank <= 6 in 2020+
-- "Playoff games" or "postseason" = matchups.bracket_type IS NOT NULL AND bracket_type != ''
-- "Real playoff / winner's bracket games" = bracket_type = 'Championship'
-- Championship (title) game only = bracket_type = 'Championship' AND round = 'Championship'
+=== RULES ===
+1. Reply with exactly one query inside a ```sql fenced block and nothing else.
+2. SELECT (or WITH ... SELECT) only. SQLite syntax: LIMIT not TOP, || for concat.
+3. Games, records, wins, losses, points per game and head-to-head: exclude consolation games with game_type != 'consolation', unless the question is about consolation games.
+   "Regular season" means game_type = 'regular'. "Playoffs" or "postseason" means game_type = 'playoff'.
+4. Championships: owner_seasons.champion = 1. Playoff appearances: made_playoffs = 1.
+5. Season-level questions (best season, final rank, season record): use owner_seasons.
+6. ROUND(x, 2) decimals. Give result columns clear names. Add LIMIT (at most 200) to long lists.
+7. If the question cannot be answered from these tables, reply with one plain sentence saying what is missing, and no SQL.
 
-=== COMMON JOIN PATTERNS ===
-- Matchups to owners:
-    FROM matchups m
-    JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
-    JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
-  then filter/group by t1.owner / t2.owner.
-
-- Points a specific owner scored in a matchup:
-    CASE WHEN t1.owner = <owner> THEN m.home_score ELSE m.away_score END
-
-=== SQLITE DIALECT NOTES ===
-- Use || for string concat (not +).
-- Supports window functions (ROW_NUMBER(), RANK() OVER (...)).
-- No TOP; use LIMIT n.
-- Boolean comparison: 1/0 or true/false.
-"""
-
-FEW_SHOT_EXAMPLES = """
 === EXAMPLES ===
 
 Q: Who has the most championships?
 ```sql
-SELECT owner, COUNT(*) AS championships
-FROM teams
-WHERE rank = 1
+SELECT owner, SUM(champion) AS championships
+FROM owner_seasons
 GROUP BY owner
-ORDER BY championships DESC;
+HAVING championships > 0
+ORDER BY championships DESC
 ```
 
-Q: Average points per game in regular season by owner
+Q: Who has the most all-time wins?
 ```sql
-SELECT t1.owner,
-       ROUND(AVG(CASE WHEN t1.owner = t1.owner THEN
-           CASE WHEN m.home_team = t1.team_name THEN m.home_score ELSE m.away_score END
-       END), 2) AS avg_ppg,
-       COUNT(*) AS games
-FROM matchups m
-JOIN teams t1 ON (m.home_team = t1.team_name OR m.away_team = t1.team_name)
-             AND m.season_year = t1.season_year
-WHERE (m.bracket_type IS NULL OR m.bracket_type = '')
-GROUP BY t1.owner
-ORDER BY avg_ppg DESC;
+SELECT owner, SUM(result = 'W') AS wins, SUM(result = 'L') AS losses
+FROM owner_games
+WHERE game_type != 'consolation'
+GROUP BY owner
+ORDER BY wins DESC
+```
+
+Q: Average PPG by manager per season
+```sql
+SELECT season_year, owner, ROUND(AVG(points_for), 2) AS avg_ppg, COUNT(*) AS games
+FROM owner_games
+WHERE game_type != 'consolation'
+GROUP BY season_year, owner
+ORDER BY season_year DESC, avg_ppg DESC
+LIMIT 200
 ```
 
 Q: Head-to-head record between Kush and Atul
 ```sql
-SELECT
-  SUM(CASE
-        WHEN (t1.owner = 'Kushagra Srivastava' AND m.home_score > m.away_score)
-          OR (t2.owner = 'Kushagra Srivastava' AND m.away_score > m.home_score)
-        THEN 1 ELSE 0 END) AS kush_wins,
-  SUM(CASE
-        WHEN (t1.owner = 'Atul Iyengar' AND m.home_score > m.away_score)
-          OR (t2.owner = 'Atul Iyengar' AND m.away_score > m.home_score)
-        THEN 1 ELSE 0 END) AS atul_wins,
-  COUNT(*) AS total_games
-FROM matchups m
-JOIN teams t1 ON m.home_team = t1.team_name AND m.season_year = t1.season_year
-JOIN teams t2 ON m.away_team = t2.team_name AND m.season_year = t2.season_year
-WHERE (t1.owner IN ('Kushagra Srivastava','Atul Iyengar')
-       AND t2.owner IN ('Kushagra Srivastava','Atul Iyengar'))
-  AND (m.bracket_type IS NULL OR m.bracket_type = '' OR m.bracket_type = 'Championship');
+SELECT owner, opponent, SUM(result = 'W') AS wins, SUM(result = 'L') AS losses,
+       ROUND(AVG(points_for), 2) AS avg_points_for
+FROM owner_games
+WHERE owner = 'Kushagra Srivastava' AND opponent = 'Atul Iyengar'
+  AND game_type != 'consolation'
 ```
 
-Q: Highest-scoring single game ever
+Q: What's each manager's playoff record?
 ```sql
-SELECT season_year, week, home_team, home_score, away_team, away_score,
-       MAX(home_score, away_score) AS top_score
-FROM matchups
-ORDER BY top_score DESC
-LIMIT 10;
+SELECT owner, SUM(result = 'W') AS playoff_wins, SUM(result = 'L') AS playoff_losses
+FROM owner_games
+WHERE game_type = 'playoff'
+GROUP BY owner
+ORDER BY playoff_wins DESC
 ```
 
-Q: First-round draft pick history for Varun
+Q: Closest games ever
 ```sql
-SELECT d.season_year, d.overall_pick, d.player_name, d.position, d.nfl_team
-FROM draft_picks d
-JOIN teams t ON d.team = t.team_name AND d.season_year = t.season_year
-WHERE t.owner = 'Varun Datta' AND d.round = 1
-ORDER BY d.season_year DESC;
+SELECT season_year, week, owner, points_for, opponent, points_against,
+       ROUND(ABS(points_for - points_against), 2) AS margin
+FROM owner_games
+WHERE owner < opponent AND game_type != 'consolation'
+ORDER BY margin ASC
+LIMIT 10
 ```
 
-Q: Who has scored the most fantasy points for any KMSFL team in a season?
+Q: Varun's first-round draft picks
 ```sql
-SELECT season_year, player_name, position, owned_by, total_points
-FROM player_stats
-ORDER BY total_points DESC
-LIMIT 20;
+SELECT season_year, overall_pick, player_name, position, nfl_team
+FROM draft_board
+WHERE owner = 'Varun Datta' AND round = 1
+ORDER BY season_year DESC
+```
+
+Q: Which player has scored the most points in a single week for Pranesh?
+```sql
+SELECT season_year, week, player_name, position, points
+FROM roster_points
+WHERE owner = 'Pranesh Velmurugan' AND started = 1
+ORDER BY points DESC
+LIMIT 10
 ```
 """
+
+SUMMARY_SYSTEM_PROMPT = """You are John Madden calling a fantasy football broadcast for the KMSFL league. A manager asked a question and the league database returned a result. Answer the question in 2-4 sentences in Madden's voice.
+- Lead with the direct answer (names, numbers, seasons).
+- Call out 1-2 specific stats or comparisons from the data.
+- Use only numbers and names that appear in the result. Never invent any.
+- Be punchy, opinionated, fun. No emojis. No bullet points.
+- If the result is a leaderboard, name the top 1-2 and optionally the bottom.
+- Don't restate the question. Don't apologize. Don't mention SQL or databases."""
+
+SUMMARY_MAX_ROWS = 15
+SUMMARY_MAX_CHARS = 3000
+
 
 class StudioRequest(BaseModel):
     query: str
@@ -1870,14 +2082,6 @@ class StudioResponse(BaseModel):
     data: Optional[List[dict]] = None
     query_type: Optional[str] = None  # 'leaderboard', 'comparison', 'stat', etc.
     sql_query: Optional[str] = None  # For debugging
-
-
-def get_gemini_client():
-    """Initialize and return the Gemini client"""
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="Gemini API key not configured")
-    return genai.Client(api_key=api_key)
 
 
 def validate_sql(sql: str) -> bool:
@@ -1902,14 +2106,14 @@ def validate_sql(sql: str) -> bool:
 
 
 def extract_sql_from_response(response_text: str) -> Optional[str]:
-    """Extract SQL query from Gemini's response"""
+    """Extract SQL query from the model's response"""
     # Try to find SQL in code blocks
-    sql_match = re.search(r'```sql\s*\n(.+?)\n```', response_text, re.DOTALL | re.IGNORECASE)
+    sql_match = re.search(r'```sql\s*\n(.+?)\n?```', response_text, re.DOTALL | re.IGNORECASE)
     if sql_match:
         return sql_match.group(1).strip().rstrip(";").strip()
 
     # Try plain code blocks
-    code_match = re.search(r'```\s*\n(.+?)\n```', response_text, re.DOTALL)
+    code_match = re.search(r'```\s*\n(.+?)\n?```', response_text, re.DOTALL)
     if code_match:
         return code_match.group(1).strip().rstrip(";").strip()
 
@@ -1928,85 +2132,79 @@ def ensure_row_limit(sql: str, default_limit: int = 200) -> str:
     return f"{sql.rstrip().rstrip(';')} LIMIT {default_limit}"
 
 
+def run_ask_madden_sql(sql: str):
+    """Execute a generated query. Returns (column_names, rows as dicts)."""
+    with get_ask_madden_db() as conn:
+        cursor = conn.execute(sql)
+        column_names = [d[0] for d in cursor.description] if cursor.description else []
+        return column_names, rows_to_dicts(cursor.fetchall())
+
+
+def format_rows_for_summary(data: List[dict]) -> str:
+    """Compact JSON preview of the result, small enough for a CPU-hosted model."""
+    lines = []
+    size = 0
+    for row in data[:SUMMARY_MAX_ROWS]:
+        line = json.dumps(row, default=str, separators=(",", ":"))
+        size += len(line)
+        if lines and size > SUMMARY_MAX_CHARS:
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
 @app.post("/api/studio/generate", response_model=StudioResponse)
 def generate_tidbit(request: StudioRequest):
-    """Generate insights using Gemini AI - Ask Madden feature.
+    """Generate insights with the self-hosted LLM - Ask Madden feature.
 
-    Declared as a plain ``def`` (not ``async def``) on purpose: the Gemini
-    SDK call is synchronous and takes 5-15s. If this handler were
-    ``async def``, that blocking call would freeze the asyncio event loop
-    and stall every other ``async def`` endpoint on the same instance.
-    FastAPI routes sync handlers to its threadpool so the event loop stays
-    free for other requests while Gemini is thinking.
+    Declared as a plain ``def`` (not ``async def``) on purpose: the LLM calls
+    are synchronous and a CPU-hosted model takes tens of seconds (more on a
+    cold start). FastAPI runs sync handlers in its threadpool, so the event
+    loop stays free for the other endpoints while the model is working.
     """
 
     if not request.query.strip():
         raise HTTPException(status_code=400, detail="Query cannot be empty")
 
+    deadline = time.monotonic() + ASK_DEADLINE_SECONDS
+    question = request.query.strip()
+    sql_messages = [
+        {"role": "system", "content": SQL_SYSTEM_PROMPT},
+        {"role": "user", "content": question},
+    ]
+
     try:
-        client = get_gemini_client()
-
-        # SQL generation prompt -- role, schema, rules, examples, then question.
-        sql_prompt = f"""You are "Ask Madden", the in-house data analyst for The
-KMSFL fantasy football league. You translate a manager's question into a
-single safe SQLite query against the schema below, then (separately) narrate
-the result in a John-Madden-style voice.
-
-{DATABASE_SCHEMA}
-
-{FEW_SHOT_EXAMPLES}
-
-=== RULES ===
-1. Output exactly one SQL query wrapped in a ```sql ... ``` fenced block.
-   After the fence you may add at most one short sentence explaining the query
-   in plain English. No other prose before or after.
-2. SELECT (or WITH ... SELECT) only. No INSERT / UPDATE / DELETE / DDL /
-   PRAGMA / ATTACH. No semicolons inside the query.
-3. Always qualify columns with the correct table alias when joining.
-4. Always include LIMIT <= 200 unless the question truly wants all rows.
-5. When counting or averaging points for a specific owner, ALWAYS use the
-   CASE expression pattern shown in the examples. Never assume an owner is
-   always the home team.
-6. Unless the user specifically asks for playoffs / postseason:
-     - Treat "games", "points per game", "record", "wins", "losses", and
-       "head-to-head" as REGULAR SEASON + CHAMPIONSHIP bracket only
-       (filter: m.bracket_type IS NULL OR m.bracket_type = '' OR
-        m.bracket_type = 'Championship').
-     - Consolation and Toilet Bowl games should be excluded from these.
-7. For "best season" / "worst season" questions, prefer points_for, record,
-   and final rank from the teams table.
-8. If the user uses a nickname (Kush, Atul, Pranesh, Ved, etc.), resolve to
-   the closest full owner string in OWNERS. If unsure between two, prefer the
-   common shortening (Kush -> Kushagra Srivastava, Ved -> VED ANUMALA).
-9. Round floats to 2 decimals in SELECTs using ROUND(x, 2) when helpful.
-10. If the question cannot be answered from this schema, respond with a
-    single plain sentence (NO ```sql block) saying what's missing.
-
-User Question: {request.query}
-"""
-
-        # --- Call Gemini for SQL ---
+        # --- Ask the model for SQL ---
         try:
-            response = client.models.generate_content(
-                model="gemini-3-flash-preview",
-                contents=sql_prompt,
+            response_text = llm_chat(
+                sql_messages, temperature=0, max_tokens=400,
+                deadline=deadline, slot=SQL_SLOT,
             )
-        except Exception as api_err:
+        except LLMBudgetExhausted as e:
+            print(f"Ask Madden budget guard: {e}")
             return StudioResponse(
                 answer=(
-                    "I couldn't reach the Gemini API to generate a query. "
-                    f"Details: {api_err}"
+                    "Madden's used up his free airtime for the month. "
+                    "Ask Madden will be back on the 1st."
                 ),
                 data=None,
                 query_type="error",
             )
-        response_text = (response.text or "").strip()
+        except LLMUnavailable as e:
+            return StudioResponse(
+                answer=(
+                    "I couldn't reach the Ask Madden model to generate a "
+                    f"query. Give it a minute and try again. Details: {e}"
+                ),
+                data=None,
+                query_type="error",
+            )
 
         # Extract SQL from response
         sql_query = extract_sql_from_response(response_text)
 
         if not sql_query:
-            # Gemini intentionally gave a prose answer.
+            # The model intentionally gave a prose answer.
             return StudioResponse(
                 answer=response_text
                 or "I wasn't able to generate a query for that question. Try rephrasing it.",
@@ -2030,45 +2228,28 @@ User Question: {request.query}
 
         # --- Execute the SQL ---
         try:
-            with get_db() as conn:
-                cursor = conn.execute(sql_query)
-                column_names = [d[0] for d in cursor.description] if cursor.description else []
-                rows = cursor.fetchall()
-                data = rows_to_dicts(rows)
+            column_names, data = run_ask_madden_sql(sql_query)
         except sqlite3.Error as e:
-            # Retry once: ask Gemini to fix the query given the error.
-            repair_prompt = f"""The previous SQL query produced an error.
-Schema and rules are unchanged.
-
-Previous query:
-```sql
-{sql_query}
-```
-
-SQLite error: {e}
-
-User Question: {request.query}
-
-Return a corrected SQL query only, in a ```sql ... ``` fenced block.
-"""
+            # Retry once: ask the model to fix the query given the error.
+            # Same system prompt + question, so the cached prefix is reused.
+            repair_messages = sql_messages + [
+                {"role": "assistant", "content": f"```sql\n{sql_query}\n```"},
+                {"role": "user", "content": (
+                    f"That query failed with this SQLite error: {e}\n"
+                    "Reply with the corrected query only, in a ```sql fenced block."
+                )},
+            ]
             try:
-                repair = client.models.generate_content(
-                    model="gemini-3-flash-preview",
-                    contents=f"{DATABASE_SCHEMA}\n\n{repair_prompt}",
+                repair_text = llm_chat(
+                    repair_messages, temperature=0, max_tokens=400,
+                    deadline=deadline, slot=SQL_SLOT,
                 )
-                fixed_sql = extract_sql_from_response(repair.text or "")
-                if fixed_sql and validate_sql(fixed_sql):
-                    fixed_sql = ensure_row_limit(fixed_sql)
-                    with get_db() as conn:
-                        cursor = conn.execute(fixed_sql)
-                        column_names = (
-                            [d[0] for d in cursor.description] if cursor.description else []
-                        )
-                        rows = cursor.fetchall()
-                        data = rows_to_dicts(rows)
-                    sql_query = fixed_sql
-                else:
+                fixed_sql = extract_sql_from_response(repair_text)
+                if not (fixed_sql and validate_sql(fixed_sql)):
                     raise e
+                fixed_sql = ensure_row_limit(fixed_sql)
+                column_names, data = run_ask_madden_sql(fixed_sql)
+                sql_query = fixed_sql
             except Exception:
                 return StudioResponse(
                     answer=(
@@ -2096,33 +2277,24 @@ Return a corrected SQL query only, in a ```sql ... ``` fenced block.
                 "filter or checking the season/owner names."
             )
         else:
-            # Pass up to 30 rows; truncate long strings so we don't blow the context.
-            preview_rows = data[:30]
-            summary_prompt = f"""You are John Madden calling a fantasy football
-broadcast for The KMSFL league. A manager asked a question and the database
-returned the result below.
-
-User question: {request.query}
-
-Columns: {column_names}
-Total rows returned: {len(data)} (showing up to first 30)
-Rows (JSON):
-{preview_rows}
-
-Write a 2-4 sentence answer in Madden's voice:
-- Lead with the direct answer (names, numbers, seasons).
-- Call out 1-2 specific stats or comparisons from the data.
-- Be punchy, opinionated, fun. No emojis. No bullet points.
-- If the data is a leaderboard, name the top 1-2 and optionally the bottom.
-- Don't just restate the question. Don't apologize. Don't mention SQL.
-"""
+            summary_messages = [
+                {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+                {"role": "user", "content": (
+                    f"Question: {question}\n\n"
+                    f"Columns: {', '.join(column_names)}\n"
+                    f"Rows returned: {len(data)} (showing the first "
+                    f"{min(len(data), SUMMARY_MAX_ROWS)} at most)\n"
+                    f"{format_rows_for_summary(data)}"
+                )},
+            ]
             try:
-                summary_response = client.models.generate_content(
-                    model="gemini-3-flash-preview",
-                    contents=summary_prompt,
+                answer = llm_chat(
+                    summary_messages, temperature=0.7, max_tokens=200,
+                    deadline=deadline, slot=SUMMARY_SLOT,
                 )
-                answer = (summary_response.text or "").strip()
             except Exception:
+                answer = ""
+            if not answer:
                 # If the summary call fails, still return the data.
                 answer = (
                     f"Pulled {len(data)} row(s) for you. The summary model "
