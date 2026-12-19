@@ -13,8 +13,6 @@ ENV LLAMA_ARG_HOST=0.0.0.0 \
 # --parallel 2      one slot (and prompt cache) for SQL, one for the summary
 # --ctx-size 8192   shared by the two slots
 # --threads 4       matches the 4 vCPUs the service is deployed with
-# --no-mmap         read the model into RAM in one pass; page-faulting it in
-#                   through the Cloud Storage mount is much slower
 # --reasoning-budget 0   no hidden "thinking" tokens: they are slow on CPU
 CMD ["--parallel", "2", "--ctx-size", "8192", "--threads", "4", \
-     "--no-mmap", "--reasoning-budget", "0", "--no-webui"]
+     "--reasoning-budget", "0", "--no-webui"]
