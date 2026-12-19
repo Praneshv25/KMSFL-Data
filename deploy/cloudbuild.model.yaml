@@ -1,0 +1,19 @@
+# One-time: copy the model file from Hugging Face into the Cloud Storage bucket
+# that ff-llm mounts. Runs in Cloud Build so the multi-GB file never touches
+# your laptop. Invoked by `./deploy/deploy.sh model`.
+steps:
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        curl --fail --location --silent --show-error \
+            --output /workspace/model.gguf "${_MODEL_URL}"
+        ls -lh /workspace/model.gguf
+        gcloud storage cp /workspace/model.gguf "gs://${_BUCKET}/${_MODEL_FILE}"
+
+timeout: 1800s
+
+options:
+  logging: CLOUD_LOGGING_ONLY

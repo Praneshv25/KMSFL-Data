@@ -1,6 +1,6 @@
 # Deploying The Elemental League to Google Cloud Run
 
-This guide walks you end-to-end through deploying both services to Cloud Run.
+This guide walks you end-to-end through deploying the site to Cloud Run.
 You'll end up with:
 
 - A **public** SvelteKit frontend at `https://ff-frontend-<hash>-uc.a.run.app`
@@ -8,7 +8,10 @@ You'll end up with:
 - A **private** FastAPI backend at `https://ff-backend-<hash>-uc.a.run.app`,
   reachable only from the frontend's service account (via Google-signed ID
   tokens minted by the SvelteKit proxy at `/api/[...path]`).
-- Both services scale to zero when idle → free tier covers a hobby league.
+- A **private** model server `ff-llm` (llama.cpp + an open-weights model on
+  CPU) that only the backend can call. It powers Ask Madden; there is no
+  paid AI API anywhere.
+- All three services scale to zero when idle → free tier covers a hobby league.
 
 Architecture:
 
@@ -19,15 +22,22 @@ browser ─────►  ff-frontend (public Cloud Run)
                    ▼
                 ff-backend (private Cloud Run, allow-unauth=false)
                    │   FastAPI + SQLite baked into image
+                   │   /app/data/espn_fantasy.db
+                   │   Ask Madden only →
                    ▼
-                /app/data/espn_fantasy.db
+                ff-llm (private Cloud Run, 4 vCPU / 8 GiB, max 1 instance)
+                   │   llama.cpp server
+                   ▼
+                gs://<project>-ask-madden  (model file + monthly usage meter)
 ```
 
 ---
 
 ## 0. Prerequisites
 
-- [ ] [gcloud CLI](https://cloud.google.com/sdk/docs/install) installed.
+- [ ] [gcloud CLI](https://cloud.google.com/sdk/docs/install) installed and
+      current (`gcloud components update`). The deploy script uses
+      `--add-volume` and `--startup-probe`, which old releases don't have.
 - [ ] A GCP project with **billing enabled**. Cloud Run has a monthly free
       allowance that will cover this easily.
 - [ ] `docker` is *not* required locally — all image builds happen in Cloud Build.
@@ -73,16 +83,7 @@ printf '%s' 'your-super-secret-passphrase' | \
         --data-file=- \
         --replication-policy=automatic
 
-# (Optional) Stash the Gemini API key if you use the Studio feature.
-# If you don't use Studio, you can skip this AND remove the --set-secrets
-# flag for GEMINI_API_KEY in deploy/deploy.sh.
-printf '%s' 'your-gemini-api-key' | \
-    gcloud secrets create gemini-api-key \
-        --project "$PROJECT_ID" \
-        --data-file=- \
-        --replication-policy=automatic
-
-# Grant Cloud Run's runtime service account permission to READ the secrets
+# Grant Cloud Run's runtime service account permission to READ the secret
 # above. Without this, `gcloud run deploy --set-secrets ...` fails with
 # "Permission denied on secret". The default runtime SA is the project's
 # Compute Engine default SA.
@@ -90,12 +91,6 @@ PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(project
 RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 
 gcloud secrets add-iam-policy-binding site-password \
-    --project "$PROJECT_ID" \
-    --member="serviceAccount:${RUNTIME_SA}" \
-    --role="roles/secretmanager.secretAccessor"
-
-# Only needed if you created the gemini-api-key secret above.
-gcloud secrets add-iam-policy-binding gemini-api-key \
     --project "$PROJECT_ID" \
     --member="serviceAccount:${RUNTIME_SA}" \
     --role="roles/secretmanager.secretAccessor"
@@ -114,14 +109,18 @@ The `deploy/deploy.sh` script does everything:
 ```bash
 export PROJECT_ID=your-gcp-project
 export REGION=us-central1
+./deploy/deploy.sh model   # first time only: copies the model into Cloud Storage
 ./deploy/deploy.sh
 ```
 
-What it does, in order:
+What `./deploy/deploy.sh` does, in order:
 
+0. Builds and deploys the **model server** `ff-llm` (private), mounting the
+   model bucket. See [Ask Madden's model](#ask-maddens-model-self-hosted-free-tier).
 1. `gcloud builds submit` the **backend** image from `backend/Dockerfile`
    (context = repo root so it can copy `data/espn_fantasy.db` into the image).
-2. `gcloud run deploy ff-backend` with `--no-allow-unauthenticated` (private).
+2. `gcloud run deploy ff-backend` with `--no-allow-unauthenticated` (private),
+   pointed at `ff-llm`, and grants the backend `roles/run.invoker` on `ff-llm`.
 3. Reads back the backend's HTTPS URL.
 4. `gcloud builds submit` the **frontend** image from `frontend/Dockerfile`.
 5. `gcloud run deploy ff-frontend` with `--allow-unauthenticated`, wiring
@@ -134,6 +133,7 @@ Redeploy individual services later:
 ```bash
 ./deploy/deploy.sh backend     # re-bake after rescraping the DB
 ./deploy/deploy.sh frontend    # after UI or hooks changes
+./deploy/deploy.sh llm         # after changing llm/Dockerfile or the model
 ```
 
 > If your Artifact Registry repo isn't named `kmsfl` (the default in
@@ -158,6 +158,103 @@ goes over the public internet by default. The symptom is a Google-Frontend
 HTML `404 Page not found` on every `/api/*` call, with zero request logs on
 the backend (the edge rejects before the container sees the request). If you
 want ingress locked down further, provision a VPC connector and switch back.
+
+### Ask Madden's model (self-hosted, free tier)
+
+Ask Madden runs on an open-weights model served by
+[llama.cpp](https://github.com/ggml-org/llama.cpp) in its own Cloud Run
+service, `ff-llm`. Default model: Qwen3.5 4B (Apache 2.0), 4-bit GGUF, 2.7 GB.
+
+How it stays inside the free tier:
+
+- **CPU and memory.** Cloud Run's free tier is 180,000 vCPU-seconds and
+  360,000 GiB-seconds a month, shared by **every project on the billing
+  account**. While a question is being answered, three instances bill at
+  once: `ff-llm` (4 vCPU / 8 GiB) plus the backend and frontend waiting on
+  it (1 vCPU each). That is 6 vCPU-seconds per second, so the free tier
+  covers 30,000 seconds (about 8 hours) of answering a month. Nothing bills
+  between questions: all three scale to zero.
+- **Usage guard.** The backend adds every second it waits on `ff-llm`
+  (cold starts included) to `ask-madden-usage.json` in the bucket. Past
+  `LLM_MONTHLY_BUDGET_SECONDS` (default 18,000, which is 60% of the free
+  tier) Ask Madden answers "out of airtime" without calling the model until
+  the next month. Change it with
+  `LLM_MONTHLY_BUDGET_SECONDS=... ./deploy/deploy.sh backend`, and lower it
+  if the billing account runs other Cloud Run services.
+- **The guard fails closed.** On Cloud Run, if the guard isn't configured or
+  the usage file can't be read or written, Ask Madden refuses to call the
+  model instead of running unmetered.
+- **One instance, request-based billing.** `ff-llm` is deployed with
+  `--max-instances 1 --min-instances 0 --cpu-throttling`, so at most one
+  instance exists and it only bills during a request or startup.
+- **Bounded work per question.** Each question has a 240 s deadline, capped
+  output length, and a 10 s limit on the SQL it runs.
+- **Storage.** The model sits in Cloud Storage (5 GB free in `us-central1`,
+  `us-east1`, `us-west1`), not in the container image. `deploy.sh model`
+  refuses other regions and files over 4.5 GB.
+
+What the guard does not cover:
+
+- **Artifact Registry** stores 0.5 GB free, then $0.10 per GB a month. The
+  `ff-llm` image is about 0.3 GB, and every redeploy of any service leaves
+  the previous image behind. Add a cleanup policy so old images don't pile
+  up (this removes the ability to roll back to an old revision's image):
+
+  ```bash
+  cat > /tmp/ar-cleanup.json <<'EOF'
+  [{"name": "delete-untagged", "action": {"type": "Delete"},
+    "condition": {"tagState": "untagged"}}]
+  EOF
+  gcloud artifacts repositories set-cleanup-policies "$REPO" \
+      --project "$PROJECT_ID" --location "$REGION" \
+      --policy /tmp/ar-cleanup.json --no-dry-run
+  ```
+
+  With three current images the repo sits near the 0.5 GB line, so expect
+  it to be free or a cent or two a month.
+- **Traffic to the public frontend** (the login page) bills like any Cloud
+  Run service and is only bounded by `--max-instances 3`. This is unchanged
+  from before.
+
+Google has no hard spending cap, so the backstop belongs on the billing
+account:
+
+1. Create a [budget](https://cloud.google.com/billing/docs/how-to/budgets)
+   of $1 on the project with email alerts, so any charge at all is noticed.
+2. For a guarantee that nothing can ever be charged, make that budget
+   [disable billing](https://cloud.google.com/billing/docs/how-to/disable-billing-with-notifications)
+   when it trips. That takes the whole site offline until billing is
+   re-enabled.
+
+What to expect: a CPU model is slower than a hosted API. An answer takes
+tens of seconds, and the first question after ~15 idle minutes also waits
+for the model to load from the bucket.
+
+**Measure it.** `scripts/eval_ask_madden.py` asks 16 league questions with
+known answers and reports how many the model got right and how long each
+took:
+
+```bash
+pip install -r backend/requirements.txt
+LLM_BASE_URL="$(gcloud run services describe ff-llm --project "$PROJECT_ID" \
+    --region "$REGION" --format='value(status.url)')" \
+LLM_API_KEY="$(gcloud auth print-identity-token)" \
+python scripts/eval_ask_madden.py
+```
+
+**Switch models.** Any chat GGUF on Hugging Face under 5 GB works:
+
+```bash
+export MODEL_REPO=unsloth/Qwen3-4B-Instruct-2507-GGUF
+export MODEL_FILE=Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+./deploy/deploy.sh model && ./deploy/deploy.sh llm
+```
+
+Then delete the old file from the bucket so storage stays under 5 GB.
+
+**Run it locally.** Start any OpenAI-compatible server (for example
+`llama-server -hf unsloth/Qwen3.5-4B-GGUF:Q4_K_M`) and run the backend with
+`LLM_BASE_URL=http://localhost:8080`.
 
 ### Cold starts and `--min-instances`
 
@@ -251,9 +348,10 @@ That's it — ~90 seconds for a rebuild.
 ```bash
 gcloud run services delete ff-frontend --project "$PROJECT_ID" --region "$REGION"
 gcloud run services delete ff-backend  --project "$PROJECT_ID" --region "$REGION"
+gcloud run services delete ff-llm      --project "$PROJECT_ID" --region "$REGION"
+gcloud storage rm --recursive "gs://${PROJECT_ID}-ask-madden"
 gcloud artifacts repositories delete "$REPO" --project "$PROJECT_ID" --location "$REGION"
 gcloud secrets delete site-password --project "$PROJECT_ID"
-gcloud secrets delete gemini-api-key --project "$PROJECT_ID"   # if created
 ```
 
 ---
@@ -263,7 +361,7 @@ gcloud secrets delete gemini-api-key --project "$PROJECT_ID"   # if created
 - **`Permission denied on secret ...` during `gcloud run deploy`.** The
   Cloud Run runtime service account doesn't have
   `roles/secretmanager.secretAccessor` on the secret it's trying to read at
-  startup. Re-run the two `gcloud secrets add-iam-policy-binding` commands
+  startup. Re-run the `gcloud secrets add-iam-policy-binding` command
   in the Bootstrap block.
 - **Frontend loads but API calls 403.** The frontend SA doesn't have
   `roles/run.invoker` on the backend — re-run Step 3.
@@ -284,10 +382,18 @@ gcloud secrets delete gemini-api-key --project "$PROJECT_ID"   # if created
   the proxy in `frontend/src/routes/api/[...path]/+server.ts` handles both
   that and the older plain-object return. If you bump the library and the
   `Authorization` header stops getting attached, revisit that handler.
-- **`ModuleNotFoundError: google.genai`.** You're still on the old
-  `google-generativeai` package. The repo now pins `google-genai>=1.0.0` in
-  `backend/requirements.txt`; make sure your image was rebuilt after that
-  change.
+- **Ask Madden says it couldn't reach the model.** Check `ff-llm`'s logs.
+  If the container never becomes ready, the model file is probably missing
+  from the bucket (run `./deploy/deploy.sh model`) or the runtime service
+  account can't read the bucket (grant it `roles/storage.objectUser` on
+  `gs://<project>-ask-madden`). A 403 from `ff-llm` means the backend's
+  service account lacks `roles/run.invoker` on it; `./deploy/deploy.sh
+  backend` re-applies that.
+- **`./deploy/deploy.sh model` fails on the copy step.** The Cloud Build
+  service account needs write access to the bucket
+  (`roles/storage.objectUser`).
+- **`unrecognized arguments: --add-volume` or `--startup-probe`.** Your
+  gcloud is too old: `gcloud components update`.
 - **Login redirects in a loop.** `SITE_PASSWORD` secret isn't attached to
   the frontend, or it changed since the browser's last visit — clear the
   `ff_auth` cookie and try again.

@@ -166,6 +166,10 @@
                 <p class="text-white/60">
                     Madden is reviewing the game film...
                 </p>
+                <p class="text-white/40 text-sm mt-2">
+                    This can take a minute or two, longest on the first
+                    question after a quiet spell.
+                </p>
             </div>
         </GlassCard>
     {:else if error}

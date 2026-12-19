@@ -17,8 +17,8 @@ End-to-end from `git push` to live site is ~90 seconds per service.
                        │  │  SvelteKit + adapter-node             │   │
                        │  │  - hooks.server.ts (password gate)    │   │
                        │  │  - /api/[...path] server proxy        │───┼──► Secret Manager
-                       │  └────────────────────┬─────────────────┘   │     ├── site-password
-                       │                       │                      │     └── gemini-api-key
+                       │  └────────────────────┬─────────────────┘   │     └── site-password
+                       │                       │                      │
                        │     ID token (audience = backend URL)        │
                        │                       │                      │
                        │                       ▼                      │
@@ -27,7 +27,14 @@ End-to-end from `git push` to live site is ~90 seconds per service.
                        │  │  IAM: --no-allow-unauthenticated       │   │
                        │  │  FastAPI + SQLite (baked into image)   │   │
                        │  │  /app/data/espn_fantasy.db             │   │
-                       │  └──────────────────────────────────────┘   │
+                       │  └────────────────────┬─────────────────┘   │
+                       │     ID token (Ask Madden only)               │
+                       │                       ▼                      │
+                       │  ┌──────────────────────────────────────┐   │
+                       │  │ ff-llm (Cloud Run, private)           │   │
+                       │  │  llama.cpp + open-weights model (CPU) │───┼──► Cloud Storage
+                       │  │  4 vCPU / 8 GiB, max 1 instance        │   │     └── model .gguf,
+                       │  └──────────────────────────────────────┘   │         usage meter
                        └─────────────────────────────────────────────┘
 ```
 
@@ -37,11 +44,13 @@ End-to-end from `git push` to live site is ~90 seconds per service.
 |---|---|---|
 | Project | `kmsfl-483600` | All resources live here. |
 | Region | `us-central1` | Single-region deploy. Cloud Run, Artifact Registry, and Cloud Build are all regional. |
-| Artifact Registry repo | `us-central1-docker.pkg.dev/kmsfl-483600/kmsfl` | Stores the two Docker images: `ff-frontend` and `ff-backend`. |
+| Artifact Registry repo | `us-central1-docker.pkg.dev/kmsfl-483600/kmsfl` | Stores the three Docker images: `ff-frontend`, `ff-backend` and `ff-llm` (the model file itself is in Cloud Storage, not in the image). |
 | Cloud Run service (frontend) | `ff-frontend` | Public (`--allow-unauthenticated`), Node 20, 512 MiB / 1 vCPU, concurrency 80, max 3 instances, scale-to-zero. |
 | Cloud Run service (backend) | `ff-backend` | Private (`--no-allow-unauthenticated`), Python 3.12, 512 MiB / 1 vCPU, concurrency 40, max 3 instances, scale-to-zero. `--ingress all` so the frontend's outbound public-internet traffic can reach it (IAM still gates it). |
-| Runtime service account | `64904892078-compute@developer.gserviceaccount.com` (default Compute SA) | Both services run as this SA. It holds `roles/run.invoker` on `ff-backend` and `roles/secretmanager.secretAccessor` on both secrets. |
-| Secret Manager | `site-password`, `gemini-api-key` | Pulled in at container startup via Cloud Run's `--set-secrets` (projected as env vars `SITE_PASSWORD` and `GEMINI_API_KEY`). |
+| Cloud Run service (model) | `ff-llm` | Private. llama.cpp server for Ask Madden, 8 GiB / 4 vCPU, max 1 instance, scale-to-zero. Loads its model from the Cloud Storage bucket. Details in `deploy/DEPLOY.md`. |
+| Cloud Storage (model) | `<project>-ask-madden` | Holds the model file (mounted read-only by `ff-llm`) and `ask-madden-usage.json`, the monthly usage meter the backend writes to stay inside the free tier. |
+| Runtime service account | `64904892078-compute@developer.gserviceaccount.com` (default Compute SA) | All three services run as this SA. It holds `roles/run.invoker` on `ff-backend` and `ff-llm`, and `roles/secretmanager.secretAccessor` on `site-password`. |
+| Secret Manager | `site-password` | Pulled in at container startup via Cloud Run's `--set-secrets` (projected as env var `SITE_PASSWORD`). |
 | Cloud Build | ad-hoc builds | Ephemeral; each `gcloud builds submit` launches a VM, runs `docker build`, pushes to Artifact Registry. No persistent build cluster. |
 | Cloud Storage | `kmsfl-483600_cloudbuild` | Auto-created by Cloud Build to stage source tarballs. |
 
@@ -51,7 +60,7 @@ minimal.
 
 ## How a deploy runs end-to-end
 
-Driver is `deploy/deploy.sh`. One command for both services, or target one:
+Driver is `deploy/deploy.sh`. One command for all services, or target one (`backend`, `frontend`, `llm`):
 
 ```bash
 PROJECT_ID=kmsfl-483600 REGION=us-central1 ./deploy/deploy.sh          # both
@@ -71,8 +80,10 @@ Per service it does:
 3. **Push to Artifact Registry.** Tag:
    `us-central1-docker.pkg.dev/kmsfl-483600/kmsfl/ff-<service>:latest`.
 4. **Cloud Run deploy.** `gcloud run deploy` with service-specific flags:
-   - Backend: `--no-allow-unauthenticated`, `--ingress all`,
-     `--set-secrets GEMINI_API_KEY=gemini-api-key:latest`.
+   - Model server: `--no-allow-unauthenticated`, 4 vCPU / 8 GiB,
+     `--max-instances 1`, model bucket mounted at `/models`.
+   - Backend: `--no-allow-unauthenticated`, `--ingress all`, `LLM_BASE_URL`
+     / `LLM_AUDIENCE` set to the model server URL.
    - Frontend: `--allow-unauthenticated`, reads the backend URL from the
      just-deployed backend revision, wires `BACKEND_URL` and
      `BACKEND_AUDIENCE` env vars, attaches
