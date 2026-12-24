@@ -13,12 +13,10 @@ from pydantic import BaseModel
 import json
 import os
 import re
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -1693,182 +1691,61 @@ def get_dst_stats(team_identifier: str, year: Optional[int] = Query(None)):
         }
 
 # ============================================
-# Ask Madden - self-hosted LLM integration
+# Ask Madden - Gemini integration
 # ============================================
-#
-# Ask Madden talks to any OpenAI-compatible chat endpoint. In production that
-# is the private `ff-llm` Cloud Run service (llama.cpp serving an open-weights
-# model, see llm/Dockerfile). Locally it can be llama-server or Ollama.
-#
-#   LLM_BASE_URL   base URL of the endpoint, without /v1 (default localhost:8080)
-#   LLM_AUDIENCE   set on Cloud Run: the ff-llm URL, used to mint an ID token
-#   LLM_API_KEY    optional bearer token for a non-Cloud-Run endpoint
-#   LLM_MODEL      model name sent in the request (llama.cpp ignores it)
-#   LLM_USAGE_FILE / LLM_MONTHLY_BUDGET_SECONDS   monthly free-tier guard
-
-LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:8080").rstrip("/")
-LLM_AUDIENCE = os.getenv("LLM_AUDIENCE", "")
-LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-LLM_MODEL = os.getenv("LLM_MODEL", "local")
-
-# Wall-clock budget for one Ask Madden question, kept under the 300 s Cloud Run
-# request timeout on every hop (browser -> frontend -> backend -> ff-llm).
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-helium")
 ASK_DEADLINE_SECONDS = 240
-
-# llama.cpp keeps one prompt cache per slot. The SQL prompt and the summary
-# prompt each get their own slot so they don't evict each other's cached prefix.
 SQL_SLOT = 0
 SUMMARY_SLOT = 1
 
-# Free-tier guard. Every second the backend spends waiting on the LLM is added
-# to a small JSON file (on Cloud Run: a Cloud Storage mount, so it survives
-# scale-to-zero). Once the month's total passes the budget, Ask Madden stops
-# calling the model until the next month.
-#
-# The guard fails closed: on Cloud Run it must be configured, and if the meter
-# can't be read or written Ask Madden stops rather than run unmetered. Off
-# Cloud Run (local dev) it is optional.
-LLM_USAGE_FILE = os.getenv("LLM_USAGE_FILE", "")
-LLM_MONTHLY_BUDGET_SECONDS = float(os.getenv("LLM_MONTHLY_BUDGET_SECONDS", "0"))
-ON_CLOUD_RUN = bool(os.getenv("K_SERVICE"))  # set by Cloud Run on every service
-_usage_lock = threading.Lock()
-_usage_write_failed = False
-
 
 class LLMUnavailable(Exception):
-    """The LLM endpoint could not produce an answer in time."""
+    """The Gemini API could not produce an answer."""
 
 
-class LLMBudgetExhausted(Exception):
-    """This month's free-tier budget for the LLM is used up."""
-
-
-def _usage_month() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
-
-
-def _usage_seconds() -> float:
-    """Seconds of LLM time recorded for the current month."""
-    try:
-        record = json.loads(Path(LLM_USAGE_FILE).read_text())
-    except FileNotFoundError:
-        return 0.0
-    if record.get("month") != _usage_month():
-        return 0.0
-    return float(record.get("seconds", 0))
-
-
-def check_llm_budget() -> None:
-    if not (LLM_USAGE_FILE and LLM_MONTHLY_BUDGET_SECONDS > 0):
-        if ON_CLOUD_RUN:
-            raise LLMBudgetExhausted(
-                "LLM_USAGE_FILE / LLM_MONTHLY_BUDGET_SECONDS are not set"
-            )
-        return
-    if _usage_write_failed:
-        raise LLMBudgetExhausted("usage file could not be written")
-    try:
-        used = _usage_seconds()
-    except Exception as e:
-        # If the meter can't be read we can't promise to stay free, so stop.
-        raise LLMBudgetExhausted(f"usage file unreadable: {e}")
-    if used >= LLM_MONTHLY_BUDGET_SECONDS:
-        raise LLMBudgetExhausted(f"{used:.0f}s used of {LLM_MONTHLY_BUDGET_SECONDS:.0f}s")
-
-
-def record_llm_usage(seconds: float) -> None:
-    global _usage_write_failed
-    if not LLM_USAGE_FILE:
-        return
-    with _usage_lock:
-        try:
-            total = _usage_seconds() + seconds
-            Path(LLM_USAGE_FILE).write_text(
-                json.dumps({"month": _usage_month(), "seconds": round(total, 1)})
-            )
-        except Exception as e:
-            # Unmetered usage could run past the free tier: stop until fixed.
-            _usage_write_failed = True
-            print(f"ERROR: could not record LLM usage, Ask Madden disabled: {e}")
-
-
-_id_token: dict = {"value": "", "expires": 0.0}
-
-
-def _llm_auth_header() -> dict:
-    """Bearer header for the LLM endpoint.
-
-    On Cloud Run, ff-llm is private: fetch a Google-signed ID token for it from
-    the metadata server (valid 1 h, cached for 45 min).
-    """
-    if LLM_API_KEY:
-        return {"Authorization": f"Bearer {LLM_API_KEY}"}
-    if not LLM_AUDIENCE:
-        return {}
-    if time.monotonic() >= _id_token["expires"]:
-        req = urllib.request.Request(
-            "http://metadata.google.internal/computeMetadata/v1/instance/"
-            "service-accounts/default/identity?audience="
-            + urllib.parse.quote(LLM_AUDIENCE, safe=""),
-            headers={"Metadata-Flavor": "Google"},
-        )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            _id_token["value"] = resp.read().decode()
-        _id_token["expires"] = time.monotonic() + 45 * 60
-    return {"Authorization": f"Bearer {_id_token['value']}"}
-
-
-def llm_chat(
-    messages: List[dict],
-    *,
-    temperature: float,
-    max_tokens: int,
-    deadline: float,
-    slot: int,
-) -> str:
-    """One chat completion. Retries while the model server is still starting."""
-    check_llm_budget()
+def llm_chat(messages: List[dict], *, temperature: float, max_tokens: int,
+             deadline: float, slot: int) -> str:
+    """Send the existing SQL or summary conversation to the Gemini API."""
+    del slot  # Retained for the evaluation script and existing callers.
+    api_key = os.getenv("GEMINI_API_KEY", "")
+    if not api_key:
+        raise LLMUnavailable("Gemini API key is not configured")
+    remaining = deadline - time.monotonic()
+    if remaining <= 1:
+        raise LLMUnavailable("request timed out")
+    system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+    contents = [
+        {"role": "model" if m["role"] == "assistant" else "user",
+         "parts": [{"text": m["content"]}]}
+        for m in messages if m["role"] != "system"
+    ]
     body = json.dumps({
-        "model": LLM_MODEL,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": False,
-        # llama.cpp extras; other OpenAI-compatible servers ignore them.
-        "cache_prompt": True,
-        "id_slot": slot,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": contents,
+        "generationConfig": {"temperature": temperature,
+                             "maxOutputTokens": max(2048, max_tokens),
+                             "thinkingConfig": {"thinkingLevel": "low"}},
     }).encode()
-
-    started = time.monotonic()
-    last_error = "no attempt made"
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           + urllib.parse.quote(GEMINI_MODEL, safe="") + ":generateContent")
+    req = urllib.request.Request(url, data=body, headers={
+        "Content-Type": "application/json", "x-goog-api-key": api_key,
+    })
     try:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 1:
-                raise LLMUnavailable(f"timed out ({last_error})")
-            try:
-                req = urllib.request.Request(
-                    f"{LLM_BASE_URL}/v1/chat/completions",
-                    data=body,
-                    headers={"Content-Type": "application/json", **_llm_auth_header()},
-                )
-                with urllib.request.urlopen(req, timeout=remaining) as resp:
-                    payload = json.loads(resp.read())
-                text = payload["choices"][0]["message"].get("content") or ""
-                # Drop any reasoning block a thinking model emits inline.
-                return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-            except urllib.error.HTTPError as e:
-                last_error = f"HTTP {e.code}"
-                # 503 = model still loading, 429 = the single instance is busy.
-                if e.code not in (429, 503):
-                    detail = e.read().decode(errors="replace")[:200]
-                    raise LLMUnavailable(f"HTTP {e.code}: {detail}")
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                last_error = str(e)
-            time.sleep(min(3, max(0, deadline - time.monotonic())))
-    finally:
-        record_llm_usage(time.monotonic() - started)
+        with urllib.request.urlopen(req, timeout=remaining) as resp:
+            payload = json.load(resp)
+        candidates = payload.get("candidates") or []
+        if not candidates:
+            raise LLMUnavailable("Gemini returned no answer")
+        parts = candidates[0].get("content", {}).get("parts", [])
+        text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+        if not text.strip():
+            raise LLMUnavailable("Gemini returned an empty answer")
+        return text.strip()
+    except urllib.error.HTTPError as e:
+        raise LLMUnavailable(f"Gemini API returned HTTP {e.code}") from e
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError) as e:
+        raise LLMUnavailable("Gemini API request failed") from e
 
 
 # Views that pre-digest the raw tables so the model never has to work out
@@ -1948,7 +1825,7 @@ def get_ask_madden_db():
 # Everything the model sees about the database. Keep this accurate to the
 # views above and to data/espn_fantasy.db: the model is only as good as this.
 # It is sent as the system prompt, byte-identical on every question, so
-# llama.cpp can reuse its cached evaluation instead of re-reading it each time.
+# The system prompt is shared by the SQL generation and repair calls.
 SQL_SYSTEM_PROMPT = """You are the SQL analyst for the KMSFL fantasy football league (seasons 2019-2025; 2025 is the most recent). Turn the manager's question into ONE SQLite SELECT query.
 
 === TABLES ===
@@ -2156,7 +2033,7 @@ def run_ask_madden_sql(sql: str):
 
 
 def format_rows_for_summary(data: List[dict]) -> str:
-    """Compact JSON preview of the result, small enough for a CPU-hosted model."""
+    """Compact JSON preview of the result for the summary model."""
     lines = []
     size = 0
     for row in data[:SUMMARY_MAX_ROWS]:
@@ -2170,11 +2047,10 @@ def format_rows_for_summary(data: List[dict]) -> str:
 
 @app.post("/api/studio/generate", response_model=StudioResponse)
 def generate_tidbit(request: StudioRequest):
-    """Generate insights with the self-hosted LLM - Ask Madden feature.
+    """Generate insights with Gemini for the Ask Madden feature.
 
     Declared as a plain ``def`` (not ``async def``) on purpose: the LLM calls
-    are synchronous and a CPU-hosted model takes tens of seconds (more on a
-    cold start). FastAPI runs sync handlers in its threadpool, so the event
+    are synchronous. FastAPI runs sync handlers in its threadpool, so the event
     loop stays free for the other endpoints while the model is working.
     """
 
@@ -2195,25 +2071,11 @@ def generate_tidbit(request: StudioRequest):
                 sql_messages, temperature=0, max_tokens=400,
                 deadline=deadline, slot=SQL_SLOT,
             )
-        except LLMBudgetExhausted as e:
-            print(f"Ask Madden budget guard: {e}")
-            return StudioResponse(
-                answer=(
-                    "Madden's used up his free airtime for the month. "
-                    "Ask Madden will be back on the 1st."
-                ),
-                data=None,
-                query_type="error",
-            )
         except LLMUnavailable as e:
-            return StudioResponse(
-                answer=(
-                    "I couldn't reach the Ask Madden model to generate a "
-                    f"query. Give it a minute and try again. Details: {e}"
-                ),
-                data=None,
-                query_type="error",
-            )
+            message = ("Ask Madden is temporarily unavailable. Please try again later."
+                       if "HTTP 402" in str(e) else
+                       "I couldn't reach the Ask Madden model. Please try again.")
+            return StudioResponse(answer=message, data=None, query_type="error")
 
         # Extract SQL from response
         sql_query = extract_sql_from_response(response_text)

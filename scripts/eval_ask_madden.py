@@ -8,14 +8,7 @@ what decides whether it fits the Cloud Run free tier.
 
 Usage (from the repo root):
 
-    # against a local llama-server / Ollama
-    LLM_BASE_URL=http://localhost:8080 python scripts/eval_ask_madden.py
-
-    # against the deployed ff-llm service
-    LLM_BASE_URL="$(gcloud run services describe ff-llm --region us-central1 \
-        --format='value(status.url)')" \
-    LLM_API_KEY="$(gcloud auth print-identity-token)" \
-    python scripts/eval_ask_madden.py
+    GEMINI_API_KEY=... python scripts/eval_ask_madden.py
 
 Needs the backend's Python dependencies (pip install -r backend/requirements.txt).
 """
@@ -109,7 +102,7 @@ def contains_answer(data, expected_values):
 
 
 def main():
-    print(f"Model endpoint: {backend.LLM_BASE_URL}\n")
+    print(f"Gemini model: {backend.GEMINI_MODEL}\n")
     passed = 0
     seconds = []
     for question, reference_sql, columns in CASES:
